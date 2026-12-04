@@ -156,6 +156,7 @@
   overflow: hidden;
   border: 1px solid var(--lh-glass-border);
   border-radius: var(--dsw-radius-md);
+  background: var(--lh-glass);
 }
 
 .canvas {
@@ -164,6 +165,12 @@
   min-height: 0;
   cursor: grab;
   touch-action: none;
+  background:
+    radial-gradient(ellipse 72% 58% at 50% 44%, rgb(58 122 212 / 0.16), transparent 72%),
+    radial-gradient(ellipse 52% 40% at 74% 24%, rgb(138 112 246 / 0.1), transparent 68%),
+    radial-gradient(ellipse 85% 48% at 48% 100%, rgb(46 168 232 / 0.13), transparent 70%),
+    linear-gradient(180deg, rgb(8 13 26 / 0.9) 0%, rgb(11 18 35 / 0.84) 56%, rgb(13 22 42 / 0.92) 100%);
+  box-shadow: inset 0 -1px 0 var(--lh-glass-border);
 }
 
 .canvas:active,

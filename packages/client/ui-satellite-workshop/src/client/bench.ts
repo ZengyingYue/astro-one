@@ -1,18 +1,25 @@
 /**
  * The 3D bench: one three.js scene holding the bus, its mount-slot markers,
- * and the mounted part models, with an orbiting camera, pointer picking, and
- * the mount, explode, and marker animations. The bench draws what its owner
- * passes to {@link Bench.show}; it holds no build state of its own.
+ * and the mounted part models, with orbital PBR lighting, procedural space IBL
+ * environment reflections, subtle deep-space reference framing, an orbiting
+ * camera, pointer picking, and the mount, explode, and marker animations. The
+ * bench draws what its owner passes to {@link Bench.show}; it holds no build
+ * state of its own.
  */
 
 import {
-  AmbientLight, BoxGeometry, CircleGeometry, Color, DirectionalLight, DoubleSide, Group, HemisphereLight, Mesh, MeshBasicMaterial,
-  PerspectiveCamera, Quaternion, Raycaster, RingGeometry, Scene, Vector2, Vector3,
-  type Object3D,
+  AmbientLight, BackSide, BoxGeometry, BufferGeometry, CircleGeometry, Color, DirectionalLight, DoubleSide,
+  Float32BufferAttribute, Group, HemisphereLight, LineBasicMaterial, LineLoop, LineSegments, Mesh,
+  MeshBasicMaterial, PMREMGenerator, PerspectiveCamera, Points, PointsMaterial, Quaternion, Raycaster,
+  RingGeometry, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
+  type Object3D, type WebGLRenderTarget,
 } from 'three'
 import type { Mount, Slot } from './assembly.ts'
 import type { Bus, MountKind } from './catalog.ts'
-import { buildBus, buildPart, createFinishes, disposeFinishes, disposeModel, type Finishes } from './models.ts'
+import {
+  buildBus, buildPart, createFinishes, disposeFinishes, disposeModel, pulseFinishes, setBusXray,
+  type Finishes,
+} from './models.ts'
 
 /** The drawing surface the bench renders through; `WebGLRenderer` satisfies it. */
 export interface BenchRenderer {
@@ -78,12 +85,168 @@ interface MountedModel {
   age: number
 }
 
+interface BackdropResources {
+  readonly group: Group
+  readonly reticle: Group
+  dispose(): void
+}
+
 function easeOut(u: number): number {
   return 1 - (1 - u) ** 3
 }
 
 function clamp(value: number, [low, high]: readonly [number, number]): number {
   return Math.min(high, Math.max(low, value))
+}
+
+/** Deterministic PRNG for starfield placement without touching global randomness. */
+function seeded(index: number): number {
+  let x = Math.imul(index + 1, 1664525) + 1013904223
+  x = Math.imul(x ^ (x >>> 15), 2246822519)
+  return ((x ^ (x >>> 13)) >>> 0) / 4294967296
+}
+
+/**
+ * Synthesize a lightweight orbital studio environment map (warm solar key,
+ * cool blue Earthshine below, and faint cyan/violet rim cards) so high-metalness
+ * MLI foil, machined aluminium, and coated lenses reflect rich highlights.
+ */
+function createSpaceEnvironment(renderer: BenchRenderer): WebGLRenderTarget | undefined {
+  if (!(renderer instanceof WebGLRenderer)) return undefined
+  try {
+    const envScene = new Scene()
+    envScene.background = new Color(0x0b1222)
+    const disposables: { dispose(): void }[] = []
+    const addPanel = (
+      geometry: BufferGeometry,
+      color: number,
+      intensity: number,
+      at: readonly [number, number, number],
+      side: typeof BackSide | typeof DoubleSide = DoubleSide,
+    ): void => {
+      const tinted = new Color(color).multiplyScalar(intensity)
+      const material = new MeshBasicMaterial({ color: tinted, side, toneMapped: false })
+      const mesh = new Mesh(geometry, material)
+      mesh.position.set(at[0], at[1], at[2])
+      mesh.lookAt(0, 0, 0)
+      envScene.add(mesh)
+      disposables.push(geometry, material)
+    }
+    // Deep-space soft enclosure tint.
+    addPanel(new SphereGeometry(30, 16, 12), 0x1a2438, 1.0, [0, 0, 0], BackSide)
+    // Broad warm solar softbox in the primary key direction for smooth gold/metal sheen.
+    addPanel(new CircleGeometry(11, 24), 0xfff0d4, 3.4, [11, 15, 9])
+    addPanel(new CircleGeometry(17, 24), 0xffe4b8, 1.35, [12, 16, 10])
+    // Broad subtle sky-blue Earth albedo bounce underneath the spacecraft.
+    addPanel(new CircleGeometry(18, 28), 0x5c9de0, 1.25, [-4, -15, 5])
+    addPanel(new CircleGeometry(12, 24), 0x9ac8f2, 0.95, [3, -14, -4])
+    // Soft neutral-cool and faint warm-amber rim cards so gold MLI stays rich amber, never greenish.
+    addPanel(new CircleGeometry(13, 24), 0xdbe9ff, 1.35, [-16, 7, -12])
+    addPanel(new CircleGeometry(11, 24), 0xffdfa8, 1.1, [14, -2, -15])
+    addPanel(new CircleGeometry(12, 24), 0xe6eeff, 1.15, [-12, 12, 11])
+
+    const pmrem = new PMREMGenerator(renderer)
+    const target = pmrem.fromScene(envScene, 0.06)
+    pmrem.dispose()
+    for (const resource of disposables) resource.dispose()
+    return target
+  } catch (_envUnavailable) {
+    return undefined
+  }
+}
+
+/**
+ * Create a restrained deep-space backdrop: distant tinted starfield plus a
+ * hairline AIT assembly reticle plane below the spacecraft (kept outside `root`
+ * so picking and bus/marker traversal stay strictly unaffected).
+ */
+function createBackdrop(accent: Color): BackdropResources {
+  const group = new Group()
+  const geometries: BufferGeometry[] = []
+  const materials: { dispose(): void }[] = []
+
+  // Distant spherical starfield shell (radius 54..90 m).
+  const count = 340
+  const positions = new Float32Array(count * 3)
+  const colors = new Float32Array(count * 3)
+  const tints = [
+    new Color(0xeaf2ff),
+    new Color(0xbedbff),
+    new Color(0xfff1dc),
+    new Color(0xd6caff),
+    new Color(0xa9f0ff),
+  ]
+  for (let i = 0; i < count; i++) {
+    const u = seeded(i * 5)
+    const v = seeded(i * 5 + 1)
+    const r = 54 + seeded(i * 5 + 2) * 36
+    const theta = u * Math.PI * 2
+    const phi = Math.acos(2 * v - 1)
+    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta)
+    positions[i * 3 + 1] = r * Math.cos(phi)
+    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
+    const tint = tints[Math.floor(seeded(i * 5 + 3) * tints.length)] ?? tints[0]
+    const brightness = 0.42 + seeded(i * 5 + 4) * 0.58
+    colors[i * 3] = (tint?.r ?? 1) * brightness
+    colors[i * 3 + 1] = (tint?.g ?? 1) * brightness
+    colors[i * 3 + 2] = (tint?.b ?? 1) * brightness
+  }
+  const starGeo = new BufferGeometry()
+  starGeo.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  starGeo.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  const starMat = new PointsMaterial({
+    size: 0.34,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.65,
+    sizeAttenuation: true,
+    depthWrite: false,
+  })
+  group.add(new Points(starGeo, starMat))
+  geometries.push(starGeo)
+  materials.push(starMat)
+
+  // Hairline AIT orbital reference reticle scaled dynamically to fit the build.
+  const reticle = new Group()
+  const ringMat = new LineBasicMaterial({ color: accent, transparent: true, opacity: 0.14, depthWrite: false })
+  const tickMat = new LineBasicMaterial({ color: accent, transparent: true, opacity: 0.2, depthWrite: false })
+  materials.push(ringMat, tickMat)
+
+  for (const radius of [0.85, 1.18] as const) {
+    const segs = 96
+    const pts: number[] = []
+    for (let i = 0; i < segs; i++) {
+      const a = (Math.PI * 2 * i) / segs
+      pts.push(Math.cos(a) * radius, 0, Math.sin(a) * radius)
+    }
+    const ringGeo = new BufferGeometry()
+    ringGeo.setAttribute('position', new Float32BufferAttribute(pts, 3))
+    reticle.add(new LineLoop(ringGeo, ringMat))
+    geometries.push(ringGeo)
+  }
+
+  const ticks: number[] = []
+  for (let i = 0; i < 24; i++) {
+    const a = (Math.PI * 2 * i) / 24
+    const major = i % 6 === 0
+    const inner = major ? 0.78 : i % 2 === 0 ? 1.14 : 1.16
+    const outer = major ? 1.28 : 1.22
+    ticks.push(Math.cos(a) * inner, 0, Math.sin(a) * inner, Math.cos(a) * outer, 0, Math.sin(a) * outer)
+  }
+  const tickGeo = new BufferGeometry()
+  tickGeo.setAttribute('position', new Float32BufferAttribute(ticks, 3))
+  reticle.add(new LineSegments(tickGeo, tickMat))
+  geometries.push(tickGeo)
+
+  group.add(reticle)
+  return {
+    group,
+    reticle,
+    dispose: () => {
+      for (const geo of geometries) geo.dispose()
+      for (const mat of materials) mat.dispose()
+    },
+  }
 }
 
 /** One 3D bench bound to one renderer. */
@@ -94,6 +257,9 @@ export class Bench {
   private readonly finishes: Finishes = createFinishes()
   private readonly root = new Group()
   private readonly hitArea = new MeshBasicMaterial({ visible: false, side: DoubleSide })
+  private readonly sun = new DirectionalLight(0xfff5e4, 2.85)
+  private readonly envTarget: WebGLRenderTarget | undefined
+  private readonly backdrop: BackdropResources
   private readonly accent: Color
   private readonly focusColor: Color
   private busModel: Group | undefined
@@ -121,13 +287,38 @@ export class Bench {
   ) {
     this.accent = new Color(palette.accent)
     this.focusColor = new Color(palette.focus)
-    const sun = new DirectionalLight(0xfff4e0, 2.6)
-    sun.position.set(4, 6, 3)
-    const rim = new DirectionalLight(0x7fd8ff, 0.9)
-    rim.position.set(-5, -2, -4)
+    this.envTarget = createSpaceEnvironment(renderer)
+    if (this.envTarget !== undefined) {
+      this.scene.environment = this.envTarget.texture
+      this.scene.environmentIntensity = 0.92
+    }
+
+    // Four-point orbital lighting: warm solar key with soft shadows, blue Earthshine bounce, cool rim, and faint violet fill.
+    this.sun.position.set(5, 7, 4)
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    this.sun.shadow.bias = -0.0004
+    this.sun.shadow.normalBias = 0.018
+    const earthAlbedo = new DirectionalLight(0x63b8ff, 1.15)
+    earthAlbedo.position.set(-2, -6, 3)
+    const rim = new DirectionalLight(0x7be8ff, 1.35)
+    rim.position.set(-6, 2.5, -5)
+    const violetFill = new DirectionalLight(0xb2a4ff, 0.42)
+    violetFill.position.set(4, -1, -6)
+
+    this.backdrop = createBackdrop(this.accent)
     // Seam lines are decoration: the default one-unit line tolerance would let them catch rays meant for other parts.
     this.raycaster.params.Line.threshold = 0
-    this.scene.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(0xbfd9ff, 0x1a2030, 0.9), sun, rim, this.root)
+    this.scene.add(
+      new AmbientLight(0xdce8ff, 0.22),
+      new HemisphereLight(0xcde2ff, 0x1e2c44, 0.72),
+      this.sun,
+      earthAlbedo,
+      rim,
+      violetFill,
+      this.backdrop.group,
+      this.root,
+    )
   }
 
   /**
@@ -152,6 +343,8 @@ export class Bench {
       model.userData['slotId'] = mount.slot.id
       const normal = new Vector3(...mount.slot.normal)
       if (normal.lengthSq() > 0) model.quaternion.copy(new Quaternion().setFromUnitVectors(UP, normal))
+      // Align left and right solar wings symmetrically so both active cell faces look sunward (+Y).
+      if (mount.slot.face === 'wingL') model.rotateY(Math.PI)
       this.root.add(model)
       // A whole build assembles part by part; a single mounted part starts at once.
       const age = this.reducedMotion ? MOUNT_SECONDS : -(first ? queued++ * STAGGER_SECONDS : 0)
@@ -243,6 +436,7 @@ export class Bench {
     this.explode += clamp(target - this.explode, [-rate, rate])
     this.shownRadius += (this.radius - this.shownRadius) * Math.min(1, this.reducedMotion ? 1 : seconds * 4)
     for (const mounted of this.models.values()) mounted.age += seconds
+    pulseFinishes(this.finishes, this.time, this.reducedMotion)
     this.place()
     this.renderer.render(this.scene, this.camera)
   }
@@ -252,6 +446,8 @@ export class Bench {
     for (const mounted of this.models.values()) disposeModel(mounted.model)
     this.models.clear()
     this.clearBus()
+    this.backdrop.dispose()
+    this.envTarget?.dispose()
     disposeFinishes(this.finishes)
     this.hitArea.dispose()
     this.renderer.dispose()
@@ -282,11 +478,13 @@ export class Bench {
     this.root.add(this.busModel)
     const edge = Math.min(...bus.dims)
     for (const slot of slots) {
-      const material = new MeshBasicMaterial({ color: this.accent, transparent: true, depthTest: slot.kind !== 'bay', side: DoubleSide })
+      const material = new MeshBasicMaterial({
+        color: this.accent, transparent: true, depthTest: slot.kind !== 'bay', side: DoubleSide,
+      })
       const size = edge * (slot.kind === 'wing' ? 0.16 : 0.2)
       const mesh = slot.kind === 'bay'
         ? new Mesh(new BoxGeometry(edge * 0.5, bus.dims[1] / bus.bays * 0.7, edge * 0.5), material)
-        : new Mesh(new RingGeometry(size * 0.55, size, 32), material)
+        : new Mesh(new RingGeometry(size * 0.62, size, 40), material)
       mesh.userData['slotId'] = slot.id
       const normal = new Vector3(...slot.normal)
       if (slot.kind !== 'bay') {
@@ -302,7 +500,7 @@ export class Bench {
     }
   }
 
-  /** Apply the animation state to the camera, the bus, the markers, and the models. */
+  /** Apply the animation state to the camera, shadows, reticle, bus, markers, and models. */
   private place(): void {
     const view = this.view
     if (view === undefined) return
@@ -310,11 +508,29 @@ export class Bench {
     this.camera.position.setFromSphericalCoords(distance, this.polar, this.azimuth)
     this.camera.lookAt(0, 0, 0)
 
+    // Keep shadow frustum tight around the current build scale for crisp self-shadowing.
+    const span = Math.max(1.2, this.shownRadius * 1.45)
+    const shadowCam = this.sun.shadow.camera
+    shadowCam.left = -span
+    shadowCam.right = span
+    shadowCam.top = span
+    shadowCam.bottom = -span
+    shadowCam.near = 0.5
+    shadowCam.far = span * 6 + 16
+    shadowCam.updateProjectionMatrix()
+    const lightScale = Math.max(1, this.shownRadius * 0.9)
+    this.sun.position.set(5 * lightScale, 7 * lightScale, 4 * lightScale)
+
+    // Position the hairline AIT reference reticle cleanly below the bus nadir envelope.
+    const reticleY = -(view.bus.dims[1] * 0.5 + Math.max(...view.bus.dims) * 0.95)
+    this.backdrop.reticle.position.set(0, reticleY, 0)
+    this.backdrop.reticle.scale.setScalar(Math.max(0.8, this.shownRadius * 0.85))
+
     const edge = Math.max(...view.bus.dims)
-    const bayInHand = view.heldKind === 'bay' || this.markers.some(marker => marker.slot.id === view.focus && marker.slot.kind === 'bay')
+    const bayInHand = view.heldKind === 'bay'
+      || this.markers.some(marker => marker.slot.id === view.focus && marker.slot.kind === 'bay')
     const xray = Math.max(this.explode, bayInHand ? 1 : 0)
-    this.finishes.foil.opacity = 1 - (1 - XRAY_OPACITY) * xray
-    this.finishes.foil.depthWrite = xray < 0.5
+    setBusXray(this.finishes, xray, XRAY_OPACITY)
 
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 5)
     for (const { slot, mesh } of this.markers) {
@@ -322,7 +538,9 @@ export class Bench {
       const fits = view.heldKind === slot.kind
       const occupied = this.models.has(slot.id)
       mesh.material.color.copy(focused ? this.focusColor : this.accent)
-      mesh.material.opacity = focused ? 0.75 + 0.25 * pulse : fits ? 0.45 + 0.4 * pulse : occupied ? 0 : slot.kind === 'bay' ? 0.16 * xray : 0.2
+      mesh.material.opacity = focused
+        ? 0.75 + 0.25 * pulse
+        : fits ? 0.45 + 0.4 * pulse : occupied ? 0 : slot.kind === 'bay' ? 0.16 * xray : 0.2
       mesh.scale.setScalar(focused || fits ? 1.15 + 0.1 * pulse : 1)
       if (slot.kind !== 'bay') {
         const lift = edge * (0.012 + EXPLODE_TRAVEL * 0.5 * this.explode)

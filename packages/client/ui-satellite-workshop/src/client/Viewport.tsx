@@ -9,7 +9,7 @@ import {
   useEffect, useRef, useState,
   type CanvasHTMLAttributes, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode,
 } from 'react'
-import { WebGLRenderer } from 'three'
+import { ACESFilmicToneMapping, PCFShadowMap, SRGBColorSpace, WebGLRenderer } from 'three'
 import { Bench, type BenchPalette, type BenchRenderer, type BenchView } from './bench.ts'
 import type { MountKind } from './catalog.ts'
 
@@ -70,7 +70,15 @@ export interface ViewportProps extends ViewportActions {
  */
 export function createWebGLRenderer(canvas: HTMLCanvasElement): BenchRenderer | null {
   try {
-    return new WebGLRenderer({ canvas, antialias: true, alpha: true })
+    const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true })
+    if (Object.hasOwn(renderer, 'shadowMap')) {
+      renderer.toneMapping = ACESFilmicToneMapping
+      renderer.toneMappingExposure = 1.12
+      renderer.outputColorSpace = SRGBColorSpace
+      renderer.shadowMap.enabled = true
+      renderer.shadowMap.type = PCFShadowMap
+    }
+    return renderer
   } catch (_webglUnavailable) {
     // The page shows its WebGL notice and keeps the bin and slot list usable.
     return null
