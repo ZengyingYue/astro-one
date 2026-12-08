@@ -5,7 +5,7 @@
  * @module @astro-one/tool-gnss/lambda
  */
 
-import { at, identity, zeros } from '@astro-one/astrodynamics'
+import { at, identity, matT, matVec, zeros } from '@astro-one/astrodynamics'
 import type { Matrix } from '@astro-one/astrodynamics'
 
 const round = (x: number): number => Math.floor(x + 0.5)
@@ -138,32 +138,47 @@ function search(l: Matrix, d: readonly number[], zs: readonly number[], m: numbe
 }
 
 /**
- * Solve Zᵀ·x = b for a unimodular Z by Gaussian elimination with partial pivoting.
+ * Factor Zᵀ by Gaussian elimination with partial pivoting and return a reusable integer solver.
  * @param zt - Zᵀ.
- * @param b - right-hand side.
- * @returns x.
+ * @returns function solving Zᵀ·x = b.
  */
-function solve(zt: Matrix, b: readonly number[]): number[] {
-  const n = b.length
-  const a = zt.map((row, i) => [...row, b[i] as number])
+function createSolver(zt: Matrix): (b: readonly number[]) => number[] {
+  const n = zt.length
+  const lu = zt.map(row => [...row])
+  const piv = Array.from({ length: n }, (_, i) => i)
   for (let c = 0; c < n; c++) {
     let p = c
-    for (let r = c + 1; r < n; r++) if (Math.abs(at(a, r, c)) > Math.abs(at(a, p, c))) p = r
-    const tmp = a[c] as number[]
-    a[c] = a[p] as number[]
-    a[p] = tmp
+    for (let r = c + 1; r < n; r++) if (Math.abs(at(lu, r, c)) > Math.abs(at(lu, p, c))) p = r
+    if (p !== c) {
+      const tmpRow = lu[c] as number[]
+      lu[c] = lu[p] as number[]
+      lu[p] = tmpRow
+      const tmpPiv = piv[c] as number
+      piv[c] = piv[p] as number
+      piv[p] = tmpPiv
+    }
+    const diag = at(lu, c, c)
     for (let r = c + 1; r < n; r++) {
-      const f = at(a, r, c) / at(a, c, c)
-      for (let k = c; k <= n; k++) (a[r] as number[])[k] = at(a, r, k) - f * at(a, c, k)
+      const f = at(lu, r, c) / diag
+      ;(lu[r] as number[])[c] = f
+      for (let k = c + 1; k < n; k++) (lu[r] as number[])[k] = at(lu, r, k) - f * at(lu, c, k)
     }
   }
-  const x = new Array<number>(n).fill(0)
-  for (let r = n - 1; r >= 0; r--) {
-    let sum = at(a, r, n)
-    for (let k = r + 1; k < n; k++) sum -= at(a, r, k) * (x[k] as number)
-    x[r] = Math.round(sum / at(a, r, r))
+  return (b: readonly number[]): number[] => {
+    const y = piv.map(i => b[i] as number)
+    for (let r = 1; r < n; r++) {
+      let sum = y[r] as number
+      for (let k = 0; k < r; k++) sum -= at(lu, r, k) * (y[k] as number)
+      y[r] = sum
+    }
+    const x = new Array<number>(n).fill(0)
+    for (let r = n - 1; r >= 0; r--) {
+      let sum = y[r] as number
+      for (let k = r + 1; k < n; k++) sum -= at(lu, r, k) * (x[k] as number)
+      x[r] = Math.round(sum / at(lu, r, r))
+    }
+    return x
   }
-  return x
 }
 
 /**
@@ -178,8 +193,9 @@ export function lambda(a: readonly number[], q: Matrix, m = 2): LambdaResult {
   const { l, d } = ld(q)
   const z = identity(n)
   reduction(l, d, z)
-  const zs = a.map((_, j) => a.reduce((sum, ai, i) => sum + at(z, i, j) * ai, 0))
+  const zt = matT(z)
+  const zs = matVec(zt, a)
   const found = search(l, d, zs, m)
-  const zt = z.map((_, i) => z.map(row => row[i] as number))
-  return { candidates: found.candidates.map(c => solve(zt, c)), distances: found.distances }
+  const solve = createSolver(zt)
+  return { candidates: found.candidates.map(solve), distances: found.distances }
 }

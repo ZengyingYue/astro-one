@@ -30,7 +30,6 @@
   "license": "MIT",
   "dependencies": {
     "@astro-one/schemastery": "workspace:~",
-    "@astro-one/util-values": "workspace:*",
     "geotiff": "^3.0.5",
     "onnxruntime-node": "^1.30.0",
     "sharp": "^0.35.3"
@@ -38,21 +37,19 @@
   "peerDependencies": {
     "@astro-one/cordis": "workspace:~",
     "@astro-one/fs": "workspace:*",
-    "@astro-one/llm": "workspace:*",
     "@astro-one/tools": "workspace:*"
   },
   "devDependencies": {
     "@astro-one/agent": "workspace:*",
     "@astro-one/agent-loop-testkit": "workspace:*",
     "@astro-one/cordis": "workspace:~",
-    "@astro-one/cordis-plugin-include": "workspace:~",
-    "@astro-one/cordis-plugin-loader": "workspace:~",
     "@astro-one/fs": "workspace:*",
     "@astro-one/fs-local": "workspace:*",
     "@astro-one/llm": "workspace:*",
     "@astro-one/session": "workspace:*",
     "@astro-one/system-prompt": "workspace:*",
     "@astro-one/tool-testkit": "workspace:*",
-    "@astro-one/tools": "workspace:*"
+    "@astro-one/tools": "workspace:*",
+    "@astro-one/util-values": "workspace:*"
   }
 }

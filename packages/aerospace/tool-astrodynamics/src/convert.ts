@@ -5,7 +5,7 @@
 
 import {
   centuriesTT, DEG, formatUtc, gcrfToItrf, gcrfToTeme, geodeticToItrf, gmst, itrfToGeodetic, julianDate, taiMinusUtc,
-  ttMinusUtc,
+  ttMinusUtc, utcToGpsSeconds,
 } from '@astro-one/astrodynamics'
 import type { StateVector } from '@astro-one/astrodynamics'
 import { defineTool } from '@astro-one/tools'
@@ -18,8 +18,6 @@ const DESCRIPTION = 'Convert orbit and time representations. operation=state con
   + 'Keplerian elements, TLE, or OMM) at its epoch into GCRF, ITRF, and TEME position/velocity, osculating elements, and '
   + 'the geodetic sub-point. operation=geodetic converts a station (lat_deg, lon_deg, alt_km) to Earth-fixed coordinates. '
   + 'operation=time converts an instant to Julian dates (UTC and TT), TAI-UTC, GPS week/seconds, and Greenwich sidereal time.'
-
-const GPS_EPOCH = Date.UTC(1980, 0, 6)
 
 /**
  * Build the `orbit_convert` tool.
@@ -47,7 +45,7 @@ export function convertTool(): ToolDefinition {
       const eop = eopOf(args.eop)
       if (args.operation === 'time') {
         const t = instant(args.time, 'time')
-        const gpsSeconds = (t - GPS_EPOCH) / 1000 + taiMinusUtc(t) - 19
+        const gpsSeconds = utcToGpsSeconds(t)
         const week = Math.floor(gpsSeconds / 604800)
         return {
           utc: formatUtc(t),

@@ -115,16 +115,18 @@ export type Acceleration = (t: UtcMs, r: Vec3, v: Vec3) => Vec3
 export function buildAcceleration(model: ForceModel, toPole: Mat3): Acceleration {
   const fromPole = transpose3(toPole)
   const omega = apply3(fromPole, [0, 0, OMEGA_EARTH])
+  const dragCoeff = model.drag ? -0.5 * ((model.drag.cd * model.drag.areaM2) / model.drag.massKg) * 1000 : 0
+  const srpCoeff = model.srp ? SOLAR_PRESSURE * model.srp.cr * (model.srp.areaM2 / model.srp.massKg) / 1000 : 0
   return (t, r, v) => {
     const rn = norm(r)
     let acc = scale(r, -MU_EARTH / (rn * rn * rn))
-    if (model.zonalDegree >= 2) acc = add(acc, apply3(fromPole, zonalAcceleration(apply3(toPole, r), model.zonalDegree)))
+    const rPole = model.zonalDegree >= 2 || model.drag ? apply3(toPole, r) : undefined
+    if (model.zonalDegree >= 2) acc = add(acc, apply3(fromPole, zonalAcceleration(rPole as Vec3, model.zonalDegree)))
     if (model.drag) {
-      const height = itrfToGeodetic(apply3(toPole, r)).h
+      const height = itrfToGeodetic(rPole as Vec3).h
       const rho = atmosphericDensity(height)
       const vRel = sub(v, cross(omega, r))
-      const b = (model.drag.cd * model.drag.areaM2) / model.drag.massKg
-      acc = add(acc, scale(vRel, -0.5 * rho * b * norm(vRel) * 1000))
+      acc = add(acc, scale(vRel, dragCoeff * rho * norm(vRel)))
     }
     if (model.srp || model.sun) {
       const rSun = sunPosition(t)
@@ -133,7 +135,7 @@ export function buildAcceleration(model: ForceModel, toPole: Mat3): Acceleration
         const fromSun = sub(r, rSun)
         const d = norm(fromSun)
         const nu = sunlitFraction(r, rSun)
-        const k = nu * SOLAR_PRESSURE * model.srp.cr * (model.srp.areaM2 / model.srp.massKg) * (AU_KM / d) ** 2 / 1000
+        const k = nu * srpCoeff * (AU_KM / d) ** 2
         acc = add(acc, scale(fromSun, k / d))
       }
     }

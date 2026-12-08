@@ -111,22 +111,27 @@ export function letterbox(
   const data = new Float32Array(3 * size * size).fill(114 / 255)
   const nw = Math.round(tw * scale)
   const nh = Math.round(th * scale)
+  const plane = size * size
   for (let y = 0; y < nh; y++) {
     const sy = Math.min(th - 1, Math.max(0, (y + 0.5) / scale - 0.5))
     const y1 = Math.floor(sy)
     const y2 = Math.min(th - 1, y1 + 1)
     const fy = sy - y1
+    const oneMinusFy = 1 - fy
+    const row1 = (y0 + y1) * width + x0
+    const row2 = (y0 + y2) * width + x0
+    const dstRow = y * size
     for (let x = 0; x < nw; x++) {
       const sx = Math.min(tw - 1, Math.max(0, (x + 0.5) / scale - 0.5))
       const x1 = Math.floor(sx)
       const x2 = Math.min(tw - 1, x1 + 1)
       const fx = sx - x1
+      const oneMinusFx = 1 - fx
       for (let c = 0; c < 3; c++) {
         const band = rgb[c] as Float32Array
-        const at = (xx: number, yy: number): number => norm(c, band[(y0 + yy) * width + x0 + xx] as number)
-        const top = at(x1, y1) * (1 - fx) + at(x2, y1) * fx
-        const bottom = at(x1, y2) * (1 - fx) + at(x2, y2) * fx
-        data[c * size * size + y * size + x] = top * (1 - fy) + bottom * fy
+        const top = norm(c, band[row1 + x1] as number) * oneMinusFx + norm(c, band[row1 + x2] as number) * fx
+        const bottom = norm(c, band[row2 + x1] as number) * oneMinusFx + norm(c, band[row2 + x2] as number) * fx
+        data[c * plane + dstRow + x] = top * oneMinusFy + bottom * fy
       }
     }
   }
@@ -190,14 +195,15 @@ function area(poly: readonly (readonly [number, number])[]): number {
   return Math.abs(a) / 2
 }
 
-function clip(subject: [number, number][], a: [number, number], b: [number, number], sign: number): [number, number][] {
-  const side = (p: [number, number]): number => sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+function clip(subject: [number, number][], a: [number, number], b: [number, number]): [number, number][] {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
   const out: [number, number][] = []
   for (let i = 0; i < subject.length; i++) {
     const p = subject[i] as [number, number]
     const q = subject[(i + 1) % subject.length] as [number, number]
-    const sp = side(p)
-    const sq = side(q)
+    const sp = dx * (p[1] - a[1]) - dy * (p[0] - a[0])
+    const sq = dx * (q[1] - a[1]) - dy * (q[0] - a[0])
     if (sp >= 0) out.push(p)
     if ((sp >= 0) !== (sq >= 0)) {
       const t = sp / (sp - sq)
@@ -207,6 +213,16 @@ function clip(subject: [number, number][], a: [number, number], b: [number, numb
   return out
 }
 
+function rotatedIouPolys(aArea: number, bArea: number, pa: [number, number][], pb: [number, number][]): number {
+  // corners() lists vertices with a non-negative shoelace sum, so the interior lies on the
+  // non-negative side of each clip edge.
+  let inter: [number, number][] = pa
+  for (let i = 0; i < 4 && inter.length > 0; i++) inter = clip(inter, pb[i] as [number, number], pb[(i + 1) % 4] as [number, number])
+  const ai = inter.length > 2 ? area(inter) : 0
+  const union = aArea + bArea - ai
+  return union > 0 ? ai / union : 0
+}
+
 /**
  * Intersection over union of two rotated boxes (Sutherland–Hodgman clipping).
  * @param a - first box.
@@ -214,14 +230,7 @@ function clip(subject: [number, number][], a: [number, number], b: [number, numb
  * @returns IoU in [0, 1].
  */
 export function rotatedIou(a: OrientedBox, b: OrientedBox): number {
-  const pb = corners(b)
-  // corners() lists vertices with a non-negative shoelace sum, so the interior lies on the
-  // non-negative side of each clip edge.
-  let inter: [number, number][] = corners(a)
-  for (let i = 0; i < 4 && inter.length > 0; i++) inter = clip(inter, pb[i] as [number, number], pb[(i + 1) % 4] as [number, number], 1)
-  const ai = inter.length > 2 ? area(inter) : 0
-  const union = a.w * a.h + b.w * b.h - ai
-  return union > 0 ? ai / union : 0
+  return rotatedIouPolys(a.w * a.h, b.w * b.h, corners(a), corners(b))
 }
 
 /**
@@ -233,13 +242,33 @@ export function rotatedIou(a: OrientedBox, b: OrientedBox): number {
  */
 export function nms(boxes: readonly OrientedBox[], iouThreshold: number, limit: number): OrientedBox[] {
   const sorted = [...boxes].sort((x, y) => y.score - x.score)
-  const kept: OrientedBox[] = []
+  const kept: { box: OrientedBox; area: number; poly: [number, number][]; minX: number; minY: number; maxX: number; maxY: number }[] = []
   for (const b of sorted) {
     if (kept.length >= limit) break
-    if (kept.some(k => k.classId === b.classId && rotatedIou(k, b) > iouThreshold)) continue
-    kept.push(b)
+    const poly = corners(b)
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    const bArea = b.w * b.h
+    let suppressed = false
+    for (const k of kept) {
+      if (k.box.classId !== b.classId) continue
+      if (k.maxX <= minX || maxX <= k.minX || k.maxY <= minY || maxY <= k.minY) continue
+      if (rotatedIouPolys(k.area, bArea, k.poly, poly) > iouThreshold) {
+        suppressed = true
+        break
+      }
+    }
+    if (!suppressed) kept.push({ box: b, area: bArea, poly, minX, minY, maxX, maxY })
   }
-  return kept
+  return kept.map(k => k.box)
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 
 import { C_LIGHT, MU_EARTH } from './constants.ts'
-import { add, cross, dot, norm, scale, sub, unit } from './linalg.ts'
+import { add, cross, dot, norm, scale, sub, unit, vecAngle } from './linalg.ts'
 import { solveUniversal, stumpffC, stumpffS } from './kepler.ts'
 import type { StateVector, Vec3 } from './types.ts'
 
@@ -21,11 +21,9 @@ export interface ThreePositionResult {
   readonly separations: readonly [number, number]
 }
 
-function geometry(r1: Vec3, r2: Vec3, r3: Vec3): { coplanarity: number; separations: [number, number] } {
-  const n23 = cross(r2, r3)
+function geometry(r1: Vec3, r2: Vec3, r3: Vec3, n23 = cross(r2, r3)): { coplanarity: number; separations: [number, number] } {
   const coplanarity = Math.PI / 2 - Math.acos(Math.max(-1, Math.min(1, dot(unit(n23), unit(r1)))))
-  const angle = (a: Vec3, b: Vec3): number => Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (norm(a) * norm(b)))))
-  return { coplanarity: Math.abs(coplanarity), separations: [angle(r1, r2), angle(r2, r3)] }
+  return { coplanarity: Math.abs(coplanarity), separations: [vecAngle(r1, r2), vecAngle(r2, r3)] }
 }
 
 /**
@@ -38,15 +36,18 @@ function geometry(r1: Vec3, r2: Vec3, r3: Vec3): { coplanarity: number; separati
  */
 export function gibbs(r1: Vec3, r2: Vec3, r3: Vec3, mu = MU_EARTH): ThreePositionResult {
   const [n1, n2, n3] = [norm(r1), norm(r2), norm(r3)]
-  const n = add(add(scale(cross(r2, r3), n1), scale(cross(r3, r1), n2)), scale(cross(r1, r2), n3))
-  const d = add(add(cross(r1, r2), cross(r2, r3)), cross(r3, r1))
+  const c23 = cross(r2, r3)
+  const c31 = cross(r3, r1)
+  const c12 = cross(r1, r2)
+  const n = add(add(scale(c23, n1), scale(c31, n2)), scale(c12, n3))
+  const d = add(add(c12, c23), c31)
   const s = add(add(scale(r1, n2 - n3), scale(r2, n3 - n1)), scale(r3, n1 - n2))
   const nn = norm(n)
   const dn = norm(d)
   if (nn === 0 || dn === 0) throw new Error('Gibbs method needs three non-collinear positions')
   const k = Math.sqrt(mu / (nn * dn))
   const v2 = scale(add(scale(cross(d, r2), 1 / n2), s), k)
-  return { v2, ...geometry(r1, r2, r3) }
+  return { v2, ...geometry(r1, r2, r3, c23) }
 }
 
 /**
@@ -115,10 +116,17 @@ export function rangePolynomialRoots(a: number, b: number, c: number): number[] 
     else if (prevF * fx < 0) {
       let lo = prevX
       let hi = x
+      let flo = prevF
       for (let k = 0; k < 200; k++) {
         const mid = (lo + hi) / 2
-        if (f(lo) * f(mid) <= 0) hi = mid
-        else lo = mid
+        if (mid === lo || mid === hi) break
+        const fmid = f(mid)
+        if (flo * fmid <= 0) {
+          hi = mid
+        } else {
+          lo = mid
+          flo = fmid
+        }
       }
       roots.push((lo + hi) / 2)
     }
@@ -169,6 +177,7 @@ export function gaussAnglesOnly(
   const roots = rangePolynomialRoots(polyA, polyB, polyC)
   if (roots.length === 0) throw new Error('the Gauss range polynomial has no positive real root')
 
+  const sqmu = Math.sqrt(mu)
   const solutions: GaussSolution[] = []
   for (const root of roots) {
     const r3c = root ** 3
@@ -200,10 +209,12 @@ export function gaussAnglesOnly(
       const t3c = tau3 - (rho3 - rho2) / C_LIGHT
       const chi1 = solveUniversal(r2n, vr2, alpha, t1c, mu)
       const chi3 = solveUniversal(r2n, vr2, alpha, t3c, mu)
-      const ff1 = 1 - (chi1 * chi1 / r2n) * stumpffC(alpha * chi1 * chi1)
-      const gg1 = t1c - (chi1 ** 3 * stumpffS(alpha * chi1 * chi1)) / Math.sqrt(mu)
-      const ff3 = 1 - (chi3 * chi3 / r2n) * stumpffC(alpha * chi3 * chi3)
-      const gg3 = t3c - (chi3 ** 3 * stumpffS(alpha * chi3 * chi3)) / Math.sqrt(mu)
+      const z1 = alpha * chi1 * chi1
+      const z3 = alpha * chi3 * chi3
+      const ff1 = 1 - (chi1 * chi1 / r2n) * stumpffC(z1)
+      const gg1 = t1c - (chi1 ** 3 * stumpffS(z1)) / sqmu
+      const ff3 = 1 - (chi3 * chi3 / r2n) * stumpffC(z3)
+      const gg3 = t3c - (chi3 ** 3 * stumpffS(z3)) / sqmu
       f1 = (f1 + ff1) / 2
       f3 = (f3 + ff3) / 2
       g1 = (g1 + gg1) / 2

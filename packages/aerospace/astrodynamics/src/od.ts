@@ -6,7 +6,7 @@
  * @module @astro-one/astrodynamics/od
  */
 
-import { at, cholesky, cholInverse, cholSolve, matAdd, matMul, matT, symmetrize, zeros } from './linalg.ts'
+import { at, cholesky, cholInverse, cholSolve, matAdd, matMul, matT, matVec, symmetrize, zeros } from './linalg.ts'
 import { observationSize, predictObservation, residuals } from './measurements.ts'
 import type { Observation } from './measurements.ts'
 import { vec3At } from './propagate.ts'
@@ -176,21 +176,29 @@ function report(evaluation: Evaluation, obs: readonly Observation[], used: reado
 function partials(
   x: readonly number[], epoch: UtcMs, obs: readonly Observation[], used: readonly boolean[], propagate: Propagator, options: BatchOptions,
 ): { rows: Matrix; weights: number[]; indices: [number, number][] } {
+  const activeObs: Observation[] = []
   const indices: [number, number][] = []
+  const activePos: number[] = []
   obs.forEach((o, i) => {
     if (!used[i]) return
-    for (let k = 0; k < observationSize(o); k++) indices.push([i, k])
+    const pos = activeObs.length
+    activeObs.push(o)
+    for (let k = 0; k < observationSize(o); k++) {
+      indices.push([i, k])
+      activePos.push(pos)
+    }
   })
   const rows = zeros(indices.length, 6)
   for (let j = 0; j < 6; j++) {
     const delta = j < 3 ? options.perturbation.position : options.perturbation.velocity
     const plus = x.map((value, i) => (i === j ? value + delta : value))
     const minus = x.map((value, i) => (i === j ? value - delta : value))
-    const ep = evaluate(plus, epoch, obs, propagate)
-    const em = evaluate(minus, epoch, obs, propagate)
-    indices.forEach(([i, k], r) => {
+    const ep = evaluate(plus, epoch, activeObs, propagate)
+    const em = evaluate(minus, epoch, activeObs, propagate)
+    indices.forEach(([, k], r) => {
+      const pos = activePos[r] as number
       // Residual differences wrap angles, so (r− − r+) is the wrapped prediction difference.
-      const diff = ((em.residualSets[i] as number[])[k] as number) - ((ep.residualSets[i] as number[])[k] as number)
+      const diff = ((em.residualSets[pos] as number[])[k] as number) - ((ep.residualSets[pos] as number[])[k] as number)
       ;(rows[r] as number[])[j] = diff / (2 * delta)
     })
   }
@@ -268,10 +276,16 @@ export function unscentedKalmanFilter(
     // Mean relative to the central point keeps the large-magnitude weights well conditioned.
     const x0 = pts[0] as number[]
     const xMean = x0.map((value, i) => value + pts.reduce((sum, pt, k) => sum + weight(k, false) * ((pt[i] as number) - value), 0))
-    let pBar = zeros(n, n)
+    const pBar = zeros(n, n)
     for (let k = 0; k < pts.length; k++) {
-      const d = (pts[k] as number[]).map((value, i) => value - (xMean[i] as number))
-      pBar = matAdd(pBar, d.map(a => d.map(b => a * b)), weight(k, true))
+      const w = weight(k, true)
+      const pt = pts[k] as number[]
+      const d = pt.map((value, i) => value - (xMean[i] as number))
+      for (let i = 0; i < n; i++) {
+        const row = pBar[i] as number[]
+        const wi = w * (d[i] as number)
+        for (let j = 0; j < n; j++) row[j] = (row[j] as number) + wi * (d[j] as number)
+      }
     }
     const q = options.processNoise ** 2
     const a3 = (q * Math.abs(dt) ** 3) / 3
@@ -284,29 +298,38 @@ export function unscentedKalmanFilter(
       ;(pBar[i + 3] as number[])[i + 3] = at(pBar, i + 3, i + 3) + a1
     }
     const zPts = pts.map(pt => predictObservation(o, toState(o.t, pt)))
-    const z0 = zPts[0] as number[]
     const dz = zPts.map(z => residuals(o, z).map(r => -r))
     // dz holds predicted-minus-observed; re-centre on the central prediction.
-    const centre = residuals(o, z0).map(r => -r)
-    const zMeanDelta = centre.map((c, i) => zPts.reduce(
-      (sum, _z, k) => sum + weight(k, false) * (((dz[k] as number[])[i] as number) - c),
+    const centre = dz[0] as number[]
+    const zMeanDelta = centre.map((c, i) => dz.reduce(
+      (sum, row, k) => sum + weight(k, false) * ((row[i] as number) - c),
       0,
     ))
     const m = centre.length
-    let pzz = zeros(m, m)
-    let pxz = zeros(n, m)
+    const pzz = zeros(m, m)
+    const pxz = zeros(n, m)
     for (let k = 0; k < pts.length; k++) {
+      const w = weight(k, true)
       const ez = (dz[k] as number[]).map((value, i) => value - (centre[i] as number) - (zMeanDelta[i] as number))
       const ex = (pts[k] as number[]).map((value, i) => value - (xMean[i] as number))
-      pzz = matAdd(pzz, ez.map(a => ez.map(b => a * b)), weight(k, true))
-      pxz = matAdd(pxz, ex.map(a => ez.map(b => a * b)), weight(k, true))
+      for (let i = 0; i < m; i++) {
+        const row = pzz[i] as number[]
+        const wi = w * (ez[i] as number)
+        for (let j = 0; j < m; j++) row[j] = (row[j] as number) + wi * (ez[j] as number)
+      }
+      for (let i = 0; i < n; i++) {
+        const row = pxz[i] as number[]
+        const wi = w * (ex[i] as number)
+        for (let j = 0; j < m; j++) row[j] = (row[j] as number) + wi * (ez[j] as number)
+      }
     }
     for (let i = 0; i < m; i++) (pzz[i] as number[])[i] = at(pzz, i, i) + o.sigma ** 2
     // Innovation = observed − predicted mean = −(centre + mean delta).
     const innovation = centre.map((value, i) => -(value + (zMeanDelta[i] as number)))
     const pzzInv = cholInverse(pzz)
     const gain = matMul(pxz, pzzInv)
-    x = xMean.map((value, i) => value + (gain[i] as number[]).reduce((sum, g, j) => sum + g * (innovation[j] as number), 0))
+    const dx = matVec(gain, innovation)
+    x = xMean.map((value, i) => value + (dx[i] as number))
     p = symmetrize(matAdd(pBar, matMul(matMul(gain, pzz), matT(gain)), -1))
     t = o.t
     steps.push({ t: o.t, innovation, normalized: innovation.map((value, i) => value / Math.sqrt(at(pzz, i, i))) })

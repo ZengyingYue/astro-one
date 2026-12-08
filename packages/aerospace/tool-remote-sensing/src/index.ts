@@ -13,7 +13,7 @@ import type {} from '@astro-one/fs'
 import z from '@astro-one/schemastery'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition, ToolRunContext } from '@astro-one/tools'
-import { histogram, INDEX_BANDS, indexValue, otsu, regions, statistics } from './analysis.ts'
+import { histogram, INDEX_BANDS, otsu, regions, statistics } from './analysis.ts'
 import type { BandRole, IndexName } from './analysis.ts'
 import { corners, detectObjects } from './detect.ts'
 import type { Detector } from './detect.ts'
@@ -136,21 +136,60 @@ async function loadRoles(
 }
 
 function computeIndex(index: IndexName, r: Reflectance): Float32Array {
-  const out = new Float32Array(r.width * r.height)
-  const roles = INDEX_BANDS[index]
-  for (let i = 0; i < out.length; i++) {
-    if (r.invalid[i] === 1) {
+  const n = r.width * r.height
+  const out = new Float32Array(n)
+  const invalid = r.invalid
+  if (index === 'evi') {
+    const nir = r.layers.nir as Float32Array
+    const red = r.layers.red as Float32Array
+    const blue = r.layers.blue as Float32Array
+    for (let i = 0; i < n; i++) {
+      if (invalid[i] === 1) {
+        out[i] = Number.NaN
+        continue
+      }
+      const ni = nir[i] as number
+      const re = red[i] as number
+      const d = ni + 6 * re - 7.5 * (blue[i] as number) + 1
+      out[i] = d === 0 ? Number.NaN : (2.5 * (ni - re)) / d
+    }
+    return out
+  }
+  if (index === 'savi') {
+    const nir = r.layers.nir as Float32Array
+    const red = r.layers.red as Float32Array
+    for (let i = 0; i < n; i++) {
+      if (invalid[i] === 1) {
+        out[i] = Number.NaN
+        continue
+      }
+      const ni = nir[i] as number
+      const re = red[i] as number
+      const d = ni + re + 0.5
+      out[i] = d === 0 ? Number.NaN : (1.5 * (ni - re)) / d
+    }
+    return out
+  }
+  const [roleA, roleB] = INDEX_BANDS[index] as readonly [BandRole, BandRole]
+  const bandA = r.layers[roleA] as Float32Array
+  const bandB = r.layers[roleB] as Float32Array
+  for (let i = 0; i < n; i++) {
+    if (invalid[i] === 1) {
       out[i] = Number.NaN
       continue
     }
-    const v: Partial<Record<BandRole, number>> = {}
-    for (const role of roles) v[role] = (r.layers[role] as Float32Array)[i] as number
-    out[i] = indexValue(index, v)
+    const a = bandA[i] as number
+    const b = bandB[i] as number
+    const sum = a + b
+    out[i] = sum === 0 ? Number.NaN : (a - b) / sum
   }
   return out
 }
 
-const round = (x: number, d = 6): number => Math.round(x * 10 ** d) / 10 ** d + 0
+function round(x: number, d = 6): number {
+  const k = 10 ** d
+  return Math.round(x * k) / k + 0
+}
 
 function georeference(geo: Georeference | null, width: number, height: number) {
   if (geo === null) return null
@@ -225,11 +264,19 @@ export function spectralIndexTool(ctx: Context, config: Config): ToolDefinition 
       const stats = statistics(values)
       const valid = stats?.count ?? 0
       const edges = [-Infinity, ...breaks, Infinity]
+      const counts = new Uint32Array(breaks.length + 1)
+      if (breaks.length > 0) {
+        for (const v of values) {
+          if (!Number.isFinite(v)) continue
+          let bin = 0
+          while (bin < breaks.length && v >= (breaks[bin] as number)) bin++
+          counts[bin] = (counts[bin] as number) + 1
+        }
+      }
       const fractions = breaks.length === 0 ? [] : edges.slice(0, -1).map((lo, i) => {
         const hi = edges[i + 1] as number
-        let n = 0
-        for (const v of values) if (Number.isFinite(v) && v >= lo && v < hi) n++
-        return { from: Number.isFinite(lo) ? lo : null, to: Number.isFinite(hi) ? hi : null, fraction: valid === 0 ? 0 : round(n / valid) }
+        const fraction = valid === 0 ? 0 : round((counts[i] as number) / valid)
+        return { from: Number.isFinite(lo) ? lo : null, to: Number.isFinite(hi) ? hi : null, fraction }
       })
       const h = histogram(values, -1, 1, bins)
       return {
@@ -326,14 +373,17 @@ export function changeTool(ctx: Context, config: Config): ToolDefinition {
           }
         }
       } else {
+        const bandPairs = roles.map(role => [before.layers[role] as Float32Array, after.layers[role] as Float32Array] as const)
         for (let i = 0; i < n; i++) {
           if (before.invalid[i] === 1 || after.invalid[i] === 1) {
             magnitude[i] = Number.NaN
             continue
           }
           let sq = 0
-          const layer = (r: Reflectance, role: BandRole): number => (r.layers[role] as Float32Array)[i] as number
-          for (const role of roles) sq += (layer(after, role) - layer(before, role)) ** 2
+          for (const [bBand, aBand] of bandPairs) {
+            const d = (aBand[i] as number) - (bBand[i] as number)
+            sq += d * d
+          }
           magnitude[i] = Math.sqrt(sq)
         }
       }
@@ -349,9 +399,10 @@ export function changeTool(ctx: Context, config: Config): ToolDefinition {
       const minPixels = args.min_region_pixels ?? 10
       const found = regions(mask, before.width, before.height, magnitude).filter(r => r.pixels >= minPixels)
       const geo = before.geo
+      const areaPerPixel = geo === null ? null : pixelArea(geo)
       const report = found.slice(0, config.maxResults).map(r => ({
         pixels: r.pixels,
-        area: geo === null ? null : round(r.pixels * pixelArea(geo)),
+        area: areaPerPixel === null ? null : round(r.pixels * areaPerPixel),
         bbox_px: [...r.bbox],
         centroid_px: [round(r.centroid[0], 2), round(r.centroid[1], 2)],
         centroid_map: geo === null ? null : pixelToMap(geo, r.centroid[0] + 0.5, r.centroid[1] + 0.5).map(v => round(v)),
@@ -363,7 +414,7 @@ export function changeTool(ctx: Context, config: Config): ToolDefinition {
         threshold_source: args.threshold === undefined ? 'otsu' : 'given',
         changed_pixels: changed,
         changed_fraction: round(changed / n),
-        changed_area: geo === null ? null : round(changed * pixelArea(geo)),
+        changed_area: areaPerPixel === null ? null : round(changed * areaPerPixel),
         mean_signed_change: args.method === 'index' && signedCount > 0 ? round(signedSum / signedCount) : null,
         regions: report,
         regions_truncated: found.length > report.length,
@@ -428,14 +479,13 @@ export function detectTool(ctx: Context, config: Config, detector: Detector): To
         maxDetections: config.maxResults * 10,
         ...args.classes === undefined ? {} : { classIds: new Set(args.classes.map(c => detector.classNames.indexOf(c))) },
       }, exec.signal)
-      const keep = boxes
       const counts: Record<string, number> = {}
-      for (const b of keep) {
+      for (const b of boxes) {
         const cls = detector.classNames[b.classId] as string
         counts[cls] = (counts[cls] ?? 0) + 1
       }
       const geo = raster.geo
-      const detections = keep.slice(0, config.maxResults).map((b) => {
+      const detections = boxes.slice(0, config.maxResults).map((b) => {
         const poly = corners(b)
         return {
           class: detector.classNames[b.classId] as string,
@@ -447,7 +497,7 @@ export function detectTool(ctx: Context, config: Config, detector: Detector): To
           polygon_map: geo === null ? null : poly.map(([x, y]) => pixelToMap(geo, x, y).map(v => round(v))),
         }
       })
-      return { tiles, counts, detections, detections_truncated: keep.length > detections.length }
+      return { tiles, counts, detections, detections_truncated: boxes.length > detections.length }
     },
   })
 }

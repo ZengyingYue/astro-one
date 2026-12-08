@@ -99,8 +99,12 @@ export function earthOrientation(t: UtcMs, eop: EarthOrientationParameters = {})
   const mean = gmst(t, eop.dut1 ?? 0)
   const eqeq = dpsi * Math.cos(epsBar) + (0.00264 * Math.sin(om) + 0.000063 * Math.sin(2 * om)) * ARCSEC
   // IAU-1976/FK5 polar motion: r_ITRF = ROT1(−yp)·ROT2(−xp)·r_PEF.
-  const polarMotion = mul3(rot1(-(eop.yp ?? 0) * ARCSEC), rot2(-(eop.xp ?? 0) * ARCSEC))
+  const polarMotion = polarMotionMatrix(eop)
   return { precession, nutation, dpsi, epsBar, gmst: mean, gast: wrap2pi(mean + eqeq), polarMotion }
+}
+
+function polarMotionMatrix(eop: EarthOrientationParameters): Mat3 {
+  return mul3(rot1(-(eop.yp ?? 0) * ARCSEC), rot2(-(eop.xp ?? 0) * ARCSEC))
 }
 
 /**
@@ -126,7 +130,7 @@ export function gcrfToItrf(state: StateVector, t: UtcMs, eop: EarthOrientationPa
   const o = earthOrientation(t, eop)
   const m = mul3(rot3(o.gast), gcrfToTod(o))
   const r = apply3(m, state.r)
-  return fromPef({ r, v: sub(apply3(m, state.v), cross(OMEGA_VEC, r)) }, o)
+  return fromPef({ r, v: sub(apply3(m, state.v), cross(OMEGA_VEC, r)) }, o.polarMotion)
 }
 
 /**
@@ -138,17 +142,17 @@ export function gcrfToItrf(state: StateVector, t: UtcMs, eop: EarthOrientationPa
  */
 export function itrfToGcrf(state: StateVector, t: UtcMs, eop: EarthOrientationParameters = {}): StateVector {
   const o = earthOrientation(t, eop)
-  const pef = toPef(state, o)
+  const pef = toPef(state, o.polarMotion)
   const m = transpose3(mul3(rot3(o.gast), gcrfToTod(o)))
   return { r: apply3(m, pef.r), v: apply3(m, add(pef.v, cross(OMEGA_VEC, pef.r))) }
 }
 
-function fromPef(state: StateVector, o: EarthOrientation): StateVector {
-  return { r: apply3(o.polarMotion, state.r), v: apply3(o.polarMotion, state.v) }
+function fromPef(state: StateVector, polarMotion: Mat3): StateVector {
+  return { r: apply3(polarMotion, state.r), v: apply3(polarMotion, state.v) }
 }
 
-function toPef(state: StateVector, o: EarthOrientation): StateVector {
-  const w = transpose3(o.polarMotion)
+function toPef(state: StateVector, polarMotion: Mat3): StateVector {
+  const w = transpose3(polarMotion)
   return { r: apply3(w, state.r), v: apply3(w, state.v) }
 }
 
@@ -160,10 +164,22 @@ function toPef(state: StateVector, o: EarthOrientation): StateVector {
  * @returns Earth-fixed state.
  */
 export function temeToItrf(state: StateVector, t: UtcMs, eop: EarthOrientationParameters = {}): StateVector {
-  const o = earthOrientation(t, eop)
-  const m = rot3(o.gmst)
+  const m = rot3(gmst(t, eop.dut1 ?? 0))
   const r = apply3(m, state.r)
-  return fromPef({ r, v: sub(apply3(m, state.v), cross(OMEGA_VEC, r)) }, o)
+  return fromPef({ r, v: sub(apply3(m, state.v), cross(OMEGA_VEC, r)) }, polarMotionMatrix(eop))
+}
+
+/**
+ * Transform an Earth-fixed state to SGP4 TEME (inverse of {@link temeToItrf}).
+ * @param state - Earth-fixed position and velocity.
+ * @param t - UTC milliseconds of the state.
+ * @param eop - Earth orientation parameters.
+ * @returns TEME state.
+ */
+export function itrfToTeme(state: StateVector, t: UtcMs, eop: EarthOrientationParameters = {}): StateVector {
+  const pef = toPef(state, polarMotionMatrix(eop))
+  const m = transpose3(rot3(gmst(t, eop.dut1 ?? 0)))
+  return { r: apply3(m, pef.r), v: apply3(m, add(pef.v, cross(OMEGA_VEC, pef.r))) }
 }
 
 /**

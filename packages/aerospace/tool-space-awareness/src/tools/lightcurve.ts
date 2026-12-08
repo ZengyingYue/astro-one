@@ -7,7 +7,8 @@ import { parseUtc } from '@astro-one/astrodynamics'
 import type { Context } from '@astro-one/cordis'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition, ToolRunContext } from '@astro-one/tools'
-import { falseAlarmProbability, lombScargle, phaseDispersion, refinePeak, strongestPeaks } from '../lightcurve.ts'
+import { readWorkspaceText } from '../catalog.ts'
+import { falseAlarmProbability, lombScarglePrepared, phaseDispersion, prepareLombScargle, refinePeak, strongestPeaks } from '../lightcurve.ts'
 import type { Photometry } from '../lightcurve.ts'
 import { positiveOf, roundTo, withinBudget } from '../inputs.ts'
 import type { Bounds } from '../settings.ts'
@@ -51,13 +52,11 @@ function pointsFromCsv(text: string): PointArgs[] {
 }
 
 async function readPoints(ctx: Context, exec: ToolRunContext, path: string, maxBytes: number): Promise<PointArgs[]> {
-  const cwd = exec.agent?.session.header.cwd
-  const target = await ctx.fs.resolve(path, { ...cwd !== undefined ? { cwd } : {}, signal: exec.signal })
-  if ((await ctx.fs.stat(target, exec.signal))?.type !== 'file') throw new Error(`cannot read "${target.displayPath}": not a regular file`)
+  const { text, displayPath } = await readWorkspaceText(ctx, exec, path, maxBytes)
   try {
-    return pointsFromCsv(new TextDecoder().decode(await ctx.fs.readBytes(target, exec.signal, maxBytes)))
+    return pointsFromCsv(text)
   } catch (error) {
-    throw new Error(`${target.displayPath}: ${(error as Error).message}`)
+    throw new Error(`${displayPath}: ${(error as Error).message}`)
   }
 }
 
@@ -151,9 +150,10 @@ export function lightcurveTool(ctx: Context, bounds: Bounds): ToolDefinition {
       const fMax = 1 / minPeriod
       const df = 1 / (oversampling * span)
       const steps = Math.floor((fMax - fMin) / df) + 1
-      // Each refined peak evaluates 81 more frequencies.
-      withinBudget((steps + count * 81) * points.length, bounds.maxEvaluations, 'narrow the period range, lower oversampling, or use fewer points')
-      const periodogram = Array.from({ length: steps }, (_, k) => lombScargle(points, fMin + k * df))
+      // Each refined peak evaluates 42 more frequencies (40 golden-section steps + midpoint).
+      withinBudget((steps + count * 42) * points.length, bounds.maxEvaluations, 'narrow the period range, lower oversampling, or use fewer points')
+      const prepared = prepareLombScargle(points)
+      const periodogram = Array.from({ length: steps }, (_, k) => lombScarglePrepared(prepared, fMin + k * df))
       const independent = span * (fMax - fMin)
       // The double period uses twice the bins, so both statistics bin the same span of seconds.
       const bins = Math.max(5, Math.min(20, Math.floor(points.length / 10)))
@@ -161,7 +161,7 @@ export function lightcurveTool(ctx: Context, bounds: Bounds): ToolDefinition {
         points: points.length,
         span_s: roundTo(span, 3),
         frequencies_searched: steps,
-        peaks: strongestPeaks(periodogram, count).map(peak => refinePeak(points, peak, df)).map(p => ({
+        peaks: strongestPeaks(periodogram, count).map(peak => refinePeak(prepared, peak, df)).map(p => ({
           period_s: roundTo(1 / p.frequency, 6),
           frequency_hz: Number(p.frequency.toPrecision(8)),
           power: roundTo(p.power, 6),

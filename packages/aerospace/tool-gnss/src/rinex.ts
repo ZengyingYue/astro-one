@@ -87,8 +87,10 @@ export interface ObservationData {
   readonly epochs: ObservationEpoch[]
 }
 
+import { GPS_EPOCH_MS } from '@astro-one/astrodynamics'
+
 /** GPS epoch in Unix milliseconds. */
-export const GPS_EPOCH_MS = Date.UTC(1980, 0, 6)
+export { GPS_EPOCH_MS }
 
 /** BeiDou time lags GPS time by this many seconds. */
 export const BDT_OFFSET_S = 14
@@ -134,6 +136,17 @@ function checkVersion(lines: readonly string[], kind: 'N' | 'O'): void {
   if (first[20] !== kind) throw new Error(`expected a RINEX ${kind === 'N' ? 'navigation' : 'observation'} file`)
 }
 
+function readHeader(lines: readonly string[], onLine: (line: string, lbl: string) => void): number {
+  let i = 0
+  for (; i < lines.length; i++) {
+    const line = lines[i] as string
+    const l = label(line)
+    if (l === 'END OF HEADER') break
+    onLine(line, l)
+  }
+  return i
+}
+
 /**
  * Parse a RINEX 3 navigation file.
  * @param text - file content.
@@ -144,18 +157,14 @@ export function parseNavigation(text: string): NavigationData {
   checkVersion(lines, 'N')
   let alpha: number[] | undefined
   let beta: number[] | undefined
-  let i = 0
-  for (; i < lines.length; i++) {
-    const line = lines[i] as string
-    const l = label(line)
-    if (l === 'END OF HEADER') break
+  let i = readHeader(lines, (line, l) => {
     if (l === 'IONOSPHERIC CORR') {
       const kind = line.slice(0, 4)
       const values = [0, 1, 2, 3].map(k => num(line.slice(5 + 12 * k, 17 + 12 * k)))
       if (kind === 'GPSA') alpha = values
       else if (kind === 'GPSB') beta = values
     }
-  }
+  })
   const ephemerides: BroadcastEphemeris[] = []
   for (i += 1; i < lines.length; i++) {
     const line = lines[i] as string
@@ -218,11 +227,7 @@ export function parseObservation(text: string, maxEpochs: number): ObservationDa
   const types: Record<string, string[]> = {}
   let pendingSystem = ''
   let pendingCount = 0
-  let i = 0
-  for (; i < lines.length; i++) {
-    const line = lines[i] as string
-    const l = label(line)
-    if (l === 'END OF HEADER') break
+  let i = readHeader(lines, (line, l) => {
     if (l === 'MARKER NAME') marker = line.slice(0, 60).trim()
     else if (l === 'APPROX POSITION XYZ') {
       const [x, y, z] = [0, 1, 2].map(k => num(line.slice(14 * k, 14 * k + 14)))
@@ -236,7 +241,7 @@ export function parseObservation(text: string, maxEpochs: number): ObservationDa
       const list = types[pendingSystem] as string[]
       for (const code of line.slice(7, 60).trim().split(/\s+/)) if (code !== '' && list.length < pendingCount) list.push(code)
     }
-  }
+  })
   const epochs: ObservationEpoch[] = []
   for (i += 1; i < lines.length && epochs.length < maxEpochs; i++) {
     const line = lines[i] as string

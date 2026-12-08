@@ -6,16 +6,16 @@
  * @module @astro-one/tool-gnss
  */
 
-import { enuMatrix, geodeticToItrf, itrfToGeodetic, taiMinusUtc } from '@astro-one/astrodynamics'
+import { apply3, DEG, enuMatrix, geodeticToItrf, GPS_EPOCH_MS, itrfToGeodetic, norm, sub, utcToGpsSeconds } from '@astro-one/astrodynamics'
 import type { Vec3 } from '@astro-one/astrodynamics'
 import type { Context } from '@astro-one/cordis'
 import z from '@astro-one/schemastery'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
-import { C, selectEphemeris } from './broadcast.ts'
+import { C, indexEphemerides, selectEphemeris } from './broadcast.ts'
 import { readTextFile } from './files.ts'
-import { GPS_EPOCH_MS, parseNavigation, parseObservation } from './rinex.ts'
-import type { GnssSystem } from './rinex.ts'
+import { parseNavigation, parseObservation } from './rinex.ts'
+import type { BroadcastEphemeris, GnssSystem } from './rinex.ts'
 import { solveRtk } from './rtk.ts'
 import { dilution, geometry, solveEpoch } from './spp.ts'
 import type { SppOptions, SppSolution } from './spp.ts'
@@ -70,7 +70,7 @@ function r(x: number, digits: number): number {
 
 function geodetic(p: Vec3): { lat_deg: number; lon_deg: number; height_m: number } {
   const g = itrfToGeodetic([p[0] / 1000, p[1] / 1000, p[2] / 1000])
-  return { lat_deg: r((g.lat * 180) / Math.PI, 9), lon_deg: r((g.lon * 180) / Math.PI, 9), height_m: r(g.h * 1000, 4) }
+  return { lat_deg: r(g.lat / DEG, 9), lon_deg: r(g.lon / DEG, 9), height_m: r(g.h * 1000, 4) }
 }
 
 /**
@@ -82,10 +82,7 @@ export function summarize(points: readonly Vec3[]): { mean: Vec3; enuStd: Vec3 }
   const mean: Vec3 = [0, 1, 2].map(i => points.reduce((s, p) => s + (p[i] as number), 0) / points.length) as [number, number, number]
   const g = itrfToGeodetic([mean[0] / 1000, mean[1] / 1000, mean[2] / 1000])
   const m = enuMatrix(g.lat, g.lon)
-  const enu = points.map(p => [0, 1, 2].map((i) => {
-    const row = m[i as 0]
-    return row[0] * (p[0] - mean[0]) + row[1] * (p[1] - mean[1]) + row[2] * (p[2] - mean[2])
-  }))
+  const enu = points.map(p => apply3(m, sub(p, mean)))
   const std = [0, 1, 2].map(i => Math.sqrt(enu.reduce((s, e) => s + (e[i] as number) ** 2, 0) / points.length))
   return { mean, enuStd: [std[0] as number, std[1] as number, std[2] as number] }
 }
@@ -176,7 +173,7 @@ export function positionTool(ctx: Context, config: Config): ToolDefinition {
       const rover = parseObservation(await readTextFile(ctx, exec, args.rover_obs_path, config.maxFileBytes), config.maxEpochs)
       const options: SppOptions = {
         systems: systemsOf(args.systems),
-        elevationMask: ((args.elevation_mask_deg ?? 10) * Math.PI) / 180,
+        elevationMask: (args.elevation_mask_deg ?? 10) * DEG,
         codeSigma: positive(args.code_sigma_m ?? 0.3, 'code_sigma_m'),
         raim: args.raim ?? true,
       }
@@ -184,10 +181,11 @@ export function positionTool(ctx: Context, config: Config): ToolDefinition {
         epochs: rows.slice(0, config.maxReportedEpochs), epochs_truncated: rows.length > config.maxReportedEpochs,
       })
       if (mode === 'spp') {
+        const bySat = indexEphemerides(nav.ephemerides)
         const solutions: SppSolution[] = []
         let start: Vec3 = rover.approxPosition ?? [0, 0, 0]
         for (const epoch of rover.epochs) {
-          const sol = solveEpoch(epoch, nav, options, start)
+          const sol = solveEpoch(epoch, nav, options, start, bySat)
           if (sol === undefined) continue
           solutions.push(sol)
           start = sol.position
@@ -230,7 +228,7 @@ export function positionTool(ctx: Context, config: Config): ToolDefinition {
         fix_rate: r(fixed.length / results.length, 4),
         mean_position: { ecef_m: mean.map(v => r(v, 4)), ...geodetic(mean) },
         enu_std_m: enuStd.map(v => r(v, 4)),
-        baseline_m: r(Math.hypot(mean[0] - basePos[0], mean[1] - basePos[1], mean[2] - basePos[2]), 4),
+        baseline_m: r(norm(sub(mean, basePos)), 4),
         mean_pdop: null,
         raim_exclusions: [],
         ...report(results.map(x => ({
@@ -306,30 +304,31 @@ export function visibilityTool(ctx: Context, config: Config): ToolDefinition {
       const stepMs = positive(args.step_s ?? 600, 'step_s') * 1000
       const count = Math.floor((end - start) / stepMs) + 1
       if (count > config.maxEpochs) throw new Error(`the window has ${String(count)} steps; at most ${String(config.maxEpochs)} are allowed`)
-      const mask = ((args.elevation_mask_deg ?? 10) * Math.PI) / 180
-      const deg = Math.PI / 180
-      const siteKm = geodeticToItrf({ lat: args.station.lat_deg * deg, lon: args.station.lon_deg * deg, h: args.station.alt_m / 1000 })
+      const mask = (args.elevation_mask_deg ?? 10) * DEG
+      const lat = args.station.lat_deg * DEG
+      const lon = args.station.lon_deg * DEG
+      const siteKm = geodeticToItrf({ lat, lon, h: args.station.alt_m / 1000 })
       const station: Vec3 = [siteKm[0] * 1000, siteKm[1] * 1000, siteKm[2] * 1000]
-      const sats = [...new Set(nav.ephemerides.filter(e => systems.includes(e.system)).map(e => e.sat))].sort()
+      const stationEnu = enuMatrix(lat, lon)
+      const bySat = indexEphemerides(nav.ephemerides)
+      const sats = [...bySat.keys()].filter(sat => systems.includes(sat[0] as GnssSystem)).sort()
       const samples = Array.from({ length: count }, (_, k) => {
         const utc = start + k * stepMs
-        // GPST − UTC = (TAI − UTC) − 19 s.
-        const t = (utc - GPS_EPOCH_MS) / 1000 + taiMinusUtc(utc) - 19
+        const t = utcToGpsSeconds(utc)
         const visible: { satellite: string; azimuth_deg: number; elevation_deg: number }[] = []
         const rows: number[][] = []
-        const used = [...new Set(systems)]
         for (const sat of sats) {
-          const eph = selectEphemeris(nav.ephemerides.filter(e => e.sat === sat), t)
+          const eph = selectEphemeris(bySat.get(sat) as readonly BroadcastEphemeris[], t)
           if (eph === undefined) continue
-          const geo = geometry(eph, t, 0.075 * C, station)
+          const geo = geometry(eph, t, 0.075 * C, station, stationEnu)
           if (geo.elevation < mask) continue
           visible.push({
-            satellite: sat, azimuth_deg: r((geo.azimuth * 180) / Math.PI, 2), elevation_deg: r((geo.elevation * 180) / Math.PI, 2),
+            satellite: sat, azimuth_deg: r(geo.azimuth / DEG, 2), elevation_deg: r(geo.elevation / DEG, 2),
           })
-          rows.push([-geo.los[0], -geo.los[1], -geo.los[2], ...used.map(s => (s === eph.system ? 1 : 0))])
+          rows.push([-geo.los[0], -geo.los[1], -geo.los[2], ...systems.map(s => (s === eph.system ? 1 : 0))])
         }
-        const present = used.filter((_, i) => rows.some(row => row[3 + i] === 1))
-        const clockColumns = (row: number[]): number[] => used.flatMap((s, i) => (present.includes(s) ? [row[3 + i] as number] : []))
+        const present = systems.filter((_, i) => rows.some(row => row[3 + i] === 1))
+        const clockColumns = (row: number[]): number[] => systems.flatMap((s, i) => (present.includes(s) ? [row[3 + i] as number] : []))
         const trimmed = rows.map(row => [...row.slice(0, 3), ...clockColumns(row)])
         const dop = trimmed.length >= 3 + present.length && present.length > 0 ? dilution(trimmed, station) : undefined
         return {

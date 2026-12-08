@@ -5,6 +5,8 @@
  * @module @astro-one/tool-space-awareness/lightcurve
  */
 
+import { goldenSectionMax, TWO_PI } from '@astro-one/astrodynamics'
+
 /** One photometric measurement. */
 export interface Photometry {
   /** Time, s, on any common origin. */
@@ -25,6 +27,87 @@ export interface PeriodogramPoint {
   readonly amplitude: number
 }
 
+/** Precomputed normalized weights and variance for evaluating a light curve across many frequencies. */
+export interface PreparedLightcurve {
+  /** Sample times, s. */
+  readonly t: Float64Array
+  /** Normalized inverse-variance weights summing to 1. */
+  readonly w: Float64Array
+  /** Weighted mean-subtracted magnitudes times normalized weight, `w[k] * (mag[k] - mean)`. */
+  readonly wy: Float64Array
+  /** Weighted variance `YY = Σ w_k (y_k − ȳ)²`. */
+  readonly yy: number
+}
+
+/**
+ * Precompute frequency-independent weights and variance for repeated Lomb–Scargle evaluations.
+ * @param points - measurements, at least three.
+ * @returns prepared arrays and variance.
+ */
+export function prepareLombScargle(points: readonly Photometry[]): PreparedLightcurve {
+  const n = points.length
+  const t = new Float64Array(n)
+  const w = new Float64Array(n)
+  let total = 0
+  for (let k = 0; k < n; k++) {
+    const p = points[k] as Photometry
+    t[k] = p.t
+    const wk = 1 / (p.sigma * p.sigma)
+    w[k] = wk
+    total += wk
+  }
+  let mean = 0
+  for (let k = 0; k < n; k++) {
+    const wk = (w[k] as number) / total
+    w[k] = wk
+    mean += wk * (points[k] as Photometry).mag
+  }
+  const wy = new Float64Array(n)
+  let yy = 0
+  for (let k = 0; k < n; k++) {
+    const wk = w[k] as number
+    const dy = (points[k] as Photometry).mag - mean
+    wy[k] = wk * dy
+    yy += wk * dy * dy
+  }
+  return { t, w, wy, yy }
+}
+
+/**
+ * Generalized Lomb–Scargle power and sinusoid amplitude using precomputed light-curve statistics.
+ * @param prepared - precomputed light curve from {@link prepareLombScargle}.
+ * @param frequency - trial frequency, Hz.
+ * @returns the normalized power and fitted semi-amplitude.
+ */
+export function lombScarglePrepared(prepared: PreparedLightcurve, frequency: number): PeriodogramPoint {
+  if (!(prepared.yy > 0)) return { frequency, power: 0, amplitude: 0 }
+  const { t, w, wy, yy: YY } = prepared
+  const omega = TWO_PI * frequency
+  let c = 0, s = 0, YC = 0, YS = 0, cc = 0, ss = 0, cs = 0
+  for (let k = 0; k < t.length; k++) {
+    const wk = w[k] as number
+    const wyk = wy[k] as number
+    const x = omega * (t[k] as number)
+    const cos = Math.cos(x)
+    const sin = Math.sin(x)
+    c += wk * cos
+    s += wk * sin
+    YC += wyk * cos
+    YS += wyk * sin
+    cc += wk * cos * cos
+    ss += wk * sin * sin
+    cs += wk * cos * sin
+  }
+  const CC = cc - c * c
+  const SS = ss - s * s
+  const CS = cs - c * s
+  const d = CC * SS - CS * CS
+  if (!(d > 0)) return { frequency, power: 0, amplitude: 0 }
+  const a = (YC * SS - YS * CS) / d
+  const b = (YS * CC - YC * CS) / d
+  return { frequency, power: Math.min(1, (SS * YC * YC + CC * YS * YS - 2 * CS * YC * YS) / (YY * d)), amplitude: Math.hypot(a, b) }
+}
+
 /**
  * Generalized Lomb–Scargle power and sinusoid amplitude.
  * @param points - measurements, at least three.
@@ -32,35 +115,7 @@ export interface PeriodogramPoint {
  * @returns the normalized power and fitted semi-amplitude.
  */
 export function lombScargle(points: readonly Photometry[], frequency: number): PeriodogramPoint {
-  const weights = points.map(p => 1 / (p.sigma * p.sigma))
-  const total = weights.reduce((s, w) => s + w, 0)
-  let y = 0, c = 0, s = 0, yy = 0, yc = 0, ys = 0, cc = 0, ss = 0, cs = 0
-  points.forEach((p, k) => {
-    const w = (weights[k] as number) / total
-    const x = 2 * Math.PI * frequency * p.t
-    const cos = Math.cos(x)
-    const sin = Math.sin(x)
-    y += w * p.mag
-    c += w * cos
-    s += w * sin
-    yy += w * p.mag * p.mag
-    yc += w * p.mag * cos
-    ys += w * p.mag * sin
-    cc += w * cos * cos
-    ss += w * sin * sin
-    cs += w * cos * sin
-  })
-  const YY = yy - y * y
-  const YC = yc - y * c
-  const YS = ys - y * s
-  const CC = cc - c * c
-  const SS = ss - s * s
-  const CS = cs - c * s
-  const d = CC * SS - CS * CS
-  if (!(YY > 0) || !(d > 0)) return { frequency, power: 0, amplitude: 0 }
-  const a = (YC * SS - YS * CS) / d
-  const b = (YS * CC - YC * CS) / d
-  return { frequency, power: Math.min(1, (SS * YC * YC + CC * YS * YS - 2 * CS * YC * YS) / (YY * d)), amplitude: Math.hypot(a, b) }
+  return lombScarglePrepared(prepareLombScargle(points), frequency)
 }
 
 /**
@@ -116,21 +171,14 @@ export function strongestPeaks(periodogram: readonly PeriodogramPoint[], count: 
 
 /**
  * Golden-section refinement of a periodogram peak within one grid step on each side.
- * @param points - measurements.
+ * @param points - measurements or precomputed light curve.
  * @param peak - grid peak.
  * @param step - grid frequency step, Hz.
  * @returns the refined peak, never weaker than the grid peak.
  */
-export function refinePeak(points: readonly Photometry[], peak: PeriodogramPoint, step: number): PeriodogramPoint {
-  const g = (Math.sqrt(5) - 1) / 2
-  let a = peak.frequency - step
-  let b = peak.frequency + step
-  for (let i = 0; i < 40; i++) {
-    const c = b - g * (b - a)
-    const d = a + g * (b - a)
-    if (lombScargle(points, c).power > lombScargle(points, d).power) b = d
-    else a = c
-  }
-  const refined = lombScargle(points, (a + b) / 2)
+export function refinePeak(points: readonly Photometry[] | PreparedLightcurve, peak: PeriodogramPoint, step: number): PeriodogramPoint {
+  const prepared = Array.isArray(points) ? prepareLombScargle(points) : points as PreparedLightcurve
+  const frequency = goldenSectionMax(f => lombScarglePrepared(prepared, f).power, peak.frequency - step, peak.frequency + step, 40)
+  const refined = lombScarglePrepared(prepared, frequency)
   return refined.power > peak.power ? refined : peak
 }

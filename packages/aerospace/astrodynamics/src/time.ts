@@ -4,9 +4,12 @@
  * @module @astro-one/astrodynamics/time
  */
 
-import { JD_J2000, JD_UNIX_EPOCH, MS_PER_DAY } from './constants.ts'
+import { DEG, JD_J2000, JD_UNIX_EPOCH, MS_PER_DAY } from './constants.ts'
 import { wrap2pi } from './linalg.ts'
 import type { UtcMs } from './types.ts'
+
+/** GPS time epoch (1980-01-06T00:00:00Z), UTC milliseconds. */
+export const GPS_EPOCH_MS: UtcMs = Date.UTC(1980, 0, 6)
 
 /**
  * TAI−UTC steps (IERS Bulletin C): each row is the UTC instant a value takes effect and the
@@ -91,6 +94,15 @@ export function centuriesTT(t: UtcMs): number {
 }
 
 /**
+ * Continuous GPS seconds since 1980-01-06T00:00:00Z (GPS = TAI − 19 s).
+ * @param t - UTC milliseconds.
+ * @returns GPS time, s.
+ */
+export function utcToGpsSeconds(t: UtcMs): number {
+  return (t - GPS_EPOCH_MS) / 1000 + taiMinusUtc(t) - 19
+}
+
+/**
  * Greenwich mean sidereal time (IAU-1982 model, Vallado Eq. 3-47).
  * @param t - UTC milliseconds.
  * @param dut1 - UT1−UTC, s.
@@ -99,5 +111,5 @@ export function centuriesTT(t: UtcMs): number {
 export function gmst(t: UtcMs, dut1 = 0): number {
   const tu = (julianDate(t) + dut1 / 86400 - JD_J2000) / 36525
   const seconds = 67310.54841 + (876600 * 3600 + 8640184.812866) * tu + 0.093104 * tu * tu - 6.2e-6 * tu * tu * tu
-  return wrap2pi(((seconds % 86400) / 240) * (Math.PI / 180))
+  return wrap2pi(((seconds % 86400) / 240) * DEG)
 }

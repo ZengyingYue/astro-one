@@ -13,7 +13,7 @@ import {
 } from 'three'
 import type { Bus, Part, PartShape } from './catalog.ts'
 import {
-  HALF_PI, TAU, baffleHood, bellNozzle, beveledBox, copvTank, corrugatedHorn, flange, helixCoil,
+  HALF_PI, TAU, baffleHood, bellNozzle, bellNozzleRadius, beveledBox, copvTank, corrugatedHorn, flange, helixCoil,
   outline, pipeBend, put, reflectorDish, ringBolts, strut, truncatedPatch,
 } from './geometry.ts'
 import { createWorkshopTextures } from './textures.ts'
@@ -324,10 +324,14 @@ export function setBusXray(finishes: Finishes, xray: number, minOpacity: number)
   const writeDepth = xray < 0.5
   finishes.foil.opacity = foilOpacity
   finishes.foil.depthWrite = writeDepth
-  for (const material of [finishes.silverFoil, finishes.busTrim, finishes.busRadiator, finishes.busTape]) {
-    material.opacity = detailOpacity
-    material.depthWrite = writeDepth
-  }
+  finishes.silverFoil.opacity = detailOpacity
+  finishes.silverFoil.depthWrite = writeDepth
+  finishes.busTrim.opacity = detailOpacity
+  finishes.busTrim.depthWrite = writeDepth
+  finishes.busRadiator.opacity = detailOpacity
+  finishes.busRadiator.depthWrite = writeDepth
+  finishes.busTape.opacity = detailOpacity
+  finishes.busTape.depthWrite = writeDepth
 }
 
 /**
@@ -355,14 +359,7 @@ export function pulseFinishes(finishes: Finishes, time: number, reducedMotion: b
  * @param finishes - the materials a bench created.
  */
 export function disposeFinishes(finishes: Finishes): void {
-  const materials: readonly Material[] = [
-    finishes.foil, finishes.metal, finishes.dark, finishes.white, finishes.cell, finishes.glass, finishes.copper,
-    finishes.glow, finishes.seam, finishes.gold, finishes.goldWrap, finishes.silverWrap, finishes.silverFoil,
-    finishes.titanium, finishes.carbon, finishes.ceramic, finishes.baffle, finishes.niobium, finishes.radiator,
-    finishes.sarArray, finishes.coil, finishes.plume, finishes.beaconWarm, finishes.busTrim, finishes.busRadiator,
-    finishes.busTape, finishes.harness,
-  ]
-  for (const material of materials) material.dispose()
+  for (const material of Object.values(finishes) as Material[]) material.dispose()
   const textures = OWNED_TEXTURES.get(finishes)
   if (textures !== undefined) {
     for (const texture of textures) texture.dispose()
@@ -1121,7 +1118,7 @@ const BUILDERS: Record<PartShape, (g: Group, s: number, f: Finishes) => void> = 
     // Smooth Rao-profile bell nozzle with external circumferential stiffening hoops.
     put(g, bellNozzle(s * 0.054, s * 0.215, s * 0.43, s * 0.008, 36), f.niobium, [0, s * 0.195, 0])
     for (const u of [0.35, 0.72] as const) {
-      const hr = s * (0.054 + (0.215 - 0.054) * (1 - Math.pow(1 - u, 1.85)))
+      const hr = bellNozzleRadius(s * 0.054, s * 0.215, u)
       put(g, new TorusGeometry(hr + s * 0.004, s * 0.007, 8, 36), f.metal, [0, s * (0.195 + 0.43 * u), 0], [HALF_PI, 0, 0])
     }
     // Solid injector manifold core collar (last child).
@@ -1202,7 +1199,7 @@ const BUILDERS: Record<PartShape, (g: Group, s: number, f: Finishes) => void> = 
     const nozL = s * 0.61
     put(g, bellNozzle(s * 0.074, s * 0.315, nozL, s * 0.01, 44), f.copper, [0, nozY, 0])
     for (const u of [0.22, 0.48, 0.74, 0.96] as const) {
-      const hr = s * (0.074 + (0.315 - 0.074) * (1 - Math.pow(1 - u, 1.85)))
+      const hr = bellNozzleRadius(s * 0.074, s * 0.315, u)
       put(g, new TorusGeometry(hr + s * 0.006, s * 0.0085, 8, 44), u > 0.9 ? f.niobium : f.gold, [0, nozY + nozL * u, 0], [HALF_PI, 0, 0])
     }
     // Solid injector throat body (last child).

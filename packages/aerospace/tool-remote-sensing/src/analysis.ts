@@ -114,11 +114,18 @@ export function histogram(values: Float32Array, lo: number, hi: number, bins: nu
  * @throws When fewer than two distinct finite values exist.
  */
 export function otsu(values: Float32Array): number {
-  const stats = statistics(values)
-  if (stats === undefined || stats.max === stats.min) throw new Error('Otsu thresholding needs at least two distinct values')
+  let min = Infinity
+  let max = -Infinity
+  let total = 0
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue
+    if (v < min) min = v
+    if (v > max) max = v
+    total++
+  }
+  if (total === 0 || max === min) throw new Error('Otsu thresholding needs at least two distinct values')
   const bins = 256
-  const { counts, edges } = histogram(values, stats.min, stats.max, bins)
-  const total = stats.count
+  const { counts, edges } = histogram(values, min, max, bins)
   let sumAll = 0
   counts.forEach((c, i) => { sumAll += c * i })
   let wB = 0

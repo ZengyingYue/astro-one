@@ -6,15 +6,16 @@
 import type { Context } from '@astro-one/cordis'
 import { ICON_SYMBOLS, type IconSymbolId } from '@astro-one/client-ui-primitives'
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
+/** SVG XML namespace URI. */
+export const SVG_NS = 'http://www.w3.org/2000/svg'
 
 /** Icon replacements keyed by sprite symbol id; see `ThemeDefinition.icons`. */
 export type IconReplacements = Readonly<Partial<Record<IconSymbolId, string>>>
 /** Root attributes that size or label one rendering, not the reusable artwork. */
 const DROPPED_ATTRIBUTES = new Set(['width', 'height', 'xmlns', 'class', 'aria-hidden'])
 
-function toSymbol(id: string, markup: string): SVGSymbolElement {
-  const root = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement
+function toSymbol(parser: DOMParser, id: string, markup: string): SVGSymbolElement {
+  const root = parser.parseFromString(markup, 'image/svg+xml').documentElement
   const symbol = document.createElementNS(SVG_NS, 'symbol')
   for (const { name, value } of root.attributes) if (!DROPPED_ATTRIBUTES.has(name)) symbol.setAttribute(name, value)
   symbol.id = id
@@ -30,6 +31,7 @@ function toSymbol(id: string, markup: string): SVGSymbolElement {
  */
 export function installIconSprite(ctx: Context, icons: IconReplacements | undefined): void {
   if (typeof document === 'undefined') return
+  const parser = new DOMParser()
   const sprite = document.createElementNS(SVG_NS, 'svg')
   sprite.setAttribute('aria-hidden', 'true')
   sprite.setAttribute('data-astro-one-icon-sprite', '')
@@ -40,7 +42,7 @@ export function installIconSprite(ctx: Context, icons: IconReplacements | undefi
     for (const [id, fallback] of Object.entries(ICON_SYMBOLS) as [IconSymbolId, string][]) {
       const markup = replacements[id] ?? fallback
       if (markups.get(id) === markup) continue
-      const symbol = toSymbol(id, markup)
+      const symbol = toSymbol(parser, id, markup)
       const previous = rendered.get(id)
       if (previous === undefined) sprite.append(symbol)
       else previous.replaceWith(symbol)

@@ -251,7 +251,7 @@ export function determineTool(settings: ToolSettings): ToolDefinition {
       const propagate: Propagator = (args.dynamics ?? 'numerical') === 'two-body'
         ? (s, times) => propagateTwoBody(s, times)
         : (s, times) => propagateNumerical(s, times, forces, settings.integrator)
-      const residualRows = (rows: { t: number; kind: Observation['kind']; residual: number[]; normalized: number[]; rejected: boolean }[]) => rows.map(r => ({
+      const residualRows = (rows: readonly { readonly t: number; readonly kind: Observation['kind']; readonly residual: readonly number[]; readonly normalized: readonly number[]; readonly rejected: boolean }[]) => rows.map(r => ({
         time: formatUtc(r.t),
         type: outputType(r.kind),
         residual: r.residual.map(x => round(angular(r.kind) ? x / DEG : x, 9)),
@@ -281,7 +281,7 @@ export function determineTool(settings: ToolSettings): ToolDefinition {
           rms: round(out.rms, 6),
           iterations: out.iterations,
           converged: out.converged,
-          residuals: residualRows(out.residuals.map(r => ({ ...r }))),
+          residuals: residualRows(out.residuals),
           alternatives: [],
           notes,
         }

@@ -4,7 +4,7 @@
  * @module @astro-one/tool-space-awareness/tools/tle-fit
  */
 
-import { formatTle, gcrfToTeme, itrfToGcrf, parseTle, propagateKepler } from '@astro-one/astrodynamics'
+import { formatTle, gcrfToTeme, itrfToTeme, parseTle, propagateKepler } from '@astro-one/astrodynamics'
 import type { StateVector, TimedState } from '@astro-one/astrodynamics'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
@@ -104,7 +104,7 @@ export function tleFitTool(bounds: Bounds): ToolDefinition {
       const teme: TimedState[] = (rows as readonly RowArgs[]).map((row, k) => {
         const t = instantOf(row.time, `ephemeris[${String(k)}].time`)
         const state: StateVector = { r: vector(row.position_km, `ephemeris[${String(k)}].position_km`), v: vector(row.velocity_km_s, `ephemeris[${String(k)}].velocity_km_s`) }
-        return { t, ...frame === 'teme' ? state : gcrfToTeme(frame === 'itrf' ? itrfToGcrf(state, t) : state, t) }
+        return { t, ...frame === 'teme' ? state : frame === 'itrf' ? itrfToTeme(state, t) : gcrfToTeme(state, t) }
       }).sort((a, b) => a.t - b.t)
       const epoch = args.epoch === undefined ? (teme[teme.length - 1] as TimedState).t : instantOf(args.epoch, 'epoch')
       const nearest = teme.reduce((best, s) => (Math.abs(s.t - epoch) < Math.abs(best.t - epoch) ? s : best))

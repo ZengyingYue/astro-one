@@ -36,7 +36,6 @@
   "peerDependencies": {
     "@astro-one/cordis": "workspace:~",
     "@astro-one/fs": "workspace:*",
-    "@astro-one/llm": "workspace:*",
     "@astro-one/tools": "workspace:*"
   },
   "devDependencies": {

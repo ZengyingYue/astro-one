@@ -5,6 +5,7 @@
  * @module @astro-one/tool-gnss/broadcast
  */
 
+import { DEG } from '@astro-one/astrodynamics'
 import type { BroadcastEphemeris, GnssSystem } from './rinex.ts'
 
 /** Speed of light, m/s. */
@@ -17,7 +18,7 @@ const OMEGA_E: Record<GnssSystem, number> = { G: 7.2921151467e-5, E: 7.292115146
 export const WAVELENGTH: Record<GnssSystem, number> = { G: C / 1575.42e6, E: C / 1575.42e6, C: C / 1561.098e6 }
 
 /** Largest |t − toe| for which an ephemeris is used, s. */
-export const EPHEMERIS_VALIDITY_S = 4 * 3600
+const EPHEMERIS_VALIDITY_S = 4 * 3600
 
 /**
  * Whether a BeiDou PRN is a geostationary satellite.
@@ -72,7 +73,7 @@ export function satelliteState(eph: BroadcastEphemeris, t: number): SatelliteSta
   let position: [number, number, number] = [x, y, z]
   if (geo) {
     // BeiDou GEO: rotate the inertial-like frame by −5° about x, then by Ωe·tk about z.
-    const f = -5 * Math.PI / 180
+    const f = -5 * DEG
     const y1 = Math.cos(f) * y + Math.sin(f) * z
     const z1 = -Math.sin(f) * y + Math.cos(f) * z
     const w = we * tk
@@ -81,6 +82,21 @@ export function satelliteState(eph: BroadcastEphemeris, t: number): SatelliteSta
   const dt = t - eph.toc
   const relativity = (-2 * Math.sqrt(mu) / (C * C)) * eph.e * eph.sqrtA * Math.sin(e)
   return { position, clock: eph.af0 + eph.af1 * dt + eph.af2 * dt * dt + relativity - eph.groupDelay }
+}
+
+/**
+ * Group broadcast ephemerides by satellite identifier.
+ * @param ephemerides - parsed ephemeris records.
+ * @returns map from satellite id (e.g. `G01`) to its records.
+ */
+export function indexEphemerides(ephemerides: readonly BroadcastEphemeris[]): Map<string, BroadcastEphemeris[]> {
+  const bySat = new Map<string, BroadcastEphemeris[]>()
+  for (const eph of ephemerides) {
+    const list = bySat.get(eph.sat)
+    if (list === undefined) bySat.set(eph.sat, [eph])
+    else list.push(eph)
+  }
+  return bySat
 }
 
 /**
@@ -147,9 +163,9 @@ export function saastamoinen(heightM: number, lat: number, el: number): number {
   const pressure = 1013.25 * (1 - 2.2557e-5 * h) ** 5.2568
   const temp = 15 - 6.5e-3 * h + 273.16
   const e = 6.108 * 0.7 * Math.exp((17.15 * temp - 4684) / (temp - 38.45))
-  const z = Math.PI / 2 - el
-  const dry = (0.0022768 * pressure) / (1 - 0.00266 * Math.cos(2 * lat) - 0.00028 * (h / 1e3)) / Math.cos(z)
-  const wet = (0.002277 * (1255 / temp + 0.05) * e) / Math.cos(z)
+  const sinEl = Math.sin(el)
+  const dry = (0.0022768 * pressure) / (1 - 0.00266 * Math.cos(2 * lat) - 0.00028 * (h / 1e3)) / sinEl
+  const wet = (0.002277 * (1255 / temp + 0.05) * e) / sinEl
   return dry + wet
 }
 

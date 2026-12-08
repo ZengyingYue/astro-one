@@ -5,9 +5,12 @@
  */
 
 import { sunPosition, sunlitFraction } from './ephemeris.ts'
-import { gcrfToItrf, geodeticToItrf, lookAngles, enuMatrix } from './frames.ts'
-import { apply3, norm, sub } from './linalg.ts'
-import type { Geodetic, LookAngles, StateVector, UtcMs } from './types.ts'
+import { earthOrientation, enuMatrix, gcrfToItrf, gcrfToTod, geodeticToItrf } from './frames.ts'
+import { apply3, cross, dot, goldenSectionMax, mul3, norm, rot3, sub, wrap2pi } from './linalg.ts'
+import { OMEGA_EARTH } from './constants.ts'
+import type { Geodetic, LookAngles, StateVector, UtcMs, Vec3 } from './types.ts'
+
+const OMEGA_VEC: Vec3 = [0, 0, OMEGA_EARTH]
 
 /** GCRF state as a function of time. */
 export type InertialTrajectory = (t: UtcMs) => StateVector
@@ -49,7 +52,20 @@ export interface Pass {
 export function findPasses(
   trajectory: InertialTrajectory, site: Geodetic, start: UtcMs, end: UtcMs, minElevation: number, stepMs: number,
 ): Pass[] {
-  const angles = (t: UtcMs): LookAngles => lookAngles(site, gcrfToItrf(trajectory(t), t))
+  const siteItrf = geodeticToItrf(site)
+  const enu = enuMatrix(site.lat, site.lon)
+  const lookAt = (target: StateVector): LookAngles => {
+    const rho = sub(target.r, siteItrf)
+    const local = apply3(enu, rho)
+    const range = norm(rho)
+    return {
+      az: wrap2pi(Math.atan2(local[0], local[1])),
+      el: Math.asin(local[2] / range),
+      range,
+      rangeRate: dot(rho, target.v) / range,
+    }
+  }
+  const angles = (t: UtcMs): LookAngles => lookAt(gcrfToItrf(trajectory(t), t))
   const above = (t: UtcMs): number => angles(t).el - minElevation
   const refine = (lo: UtcMs, hi: UtcMs, rising: boolean): UtcMs => {
     let a = lo
@@ -77,29 +93,24 @@ export function findPasses(
   return passes
 
   function build(rise: UtcMs, set: UtcMs, truncatedStart: boolean, truncatedEnd: boolean): Pass {
-    // Golden-section search for maximum elevation between rise and set.
-    const g = (Math.sqrt(5) - 1) / 2
-    let a = rise
-    let b = set
-    let c = b - g * (b - a)
-    let d = a + g * (b - a)
-    for (let i = 0; i < 80 && b - a > 1; i++) {
-      if (angles(c).el > angles(d).el) b = d
-      else a = c
-      c = b - g * (b - a)
-      d = a + g * (b - a)
-    }
-    const culmination = (a + b) / 2
+    const culmination = goldenSectionMax(x => angles(x).el, rise, set, 80, 1)
     const state = trajectory(culmination)
     const rSun = sunPosition(culmination)
-    const sunFixed = gcrfToItrf({ r: rSun, v: [0, 0, 0] }, culmination).r
-    const toSun = apply3(enuMatrix(site.lat, site.lon), sub(sunFixed, geodeticToItrf(site)))
+    const o = earthOrientation(culmination)
+    const toPef = mul3(rot3(o.gast), gcrfToTod(o))
+    const rPef = apply3(toPef, state.r)
+    const stateItrf: StateVector = {
+      r: apply3(o.polarMotion, rPef),
+      v: apply3(o.polarMotion, sub(apply3(toPef, state.v), cross(OMEGA_VEC, rPef))),
+    }
+    const sunFixed = apply3(o.polarMotion, apply3(toPef, rSun))
+    const toSun = apply3(enu, sub(sunFixed, siteItrf))
     return {
       rise,
       set,
       culmination,
       riseAngles: angles(rise),
-      culminationAngles: angles(culmination),
+      culminationAngles: lookAt(stateItrf),
       setAngles: angles(set),
       truncatedStart,
       truncatedEnd,

@@ -8,13 +8,11 @@ body {
   --lh-ion-soft: rgba(11, 157, 142, .12);
   --lh-ion-glow: rgba(11, 157, 142, .32);
   --lh-solar: #c7780a;
-  --lh-solar-soft: rgba(199, 120, 10, .14);
   --lh-glass: rgba(246, 250, 253, .84);
   --lh-glass-strong: rgba(252, 254, 255, .9);
   --lh-glass-border: rgba(13, 64, 92, .14);
   --lh-glass-edge: rgba(255, 255, 255, .7);
   --lh-hud: rgba(11, 157, 142, .55);
-  --lh-veil: rgba(232, 238, 246, .55);
   --lh-star: 12, 40, 72;
   --lh-star-ion: 11, 157, 142;
   --lh-star-solar: 199, 120, 10;
@@ -25,7 +23,6 @@ body {
   --lh-orbit-light: #0b9d8e;
   --lh-orbit-violet: rgba(11, 157, 142, .14);
   --lh-orbit-cyan: rgba(199, 120, 10, .10);
-  --lh-hero-shade: rgba(232, 238, 246, .9);
   --lh-scene-filter: hue-rotate(-78deg) saturate(.7) brightness(1.15) contrast(.9);
   --lh-scene-opacity: .5;
   --lh-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Code', Menlo, Consolas, monospace;
@@ -45,7 +42,6 @@ body {
   --dsw-static-deepseek-800: #0c3b39;
   --dsw-static-deepseek-900: #0b2624;
 
-  --dsw-mask-blur: blur(8px);
   --dsw-alias-bg-base: var(--lh-void);
   --dsw-alias-bg-layer-1: rgba(255, 255, 255, .82);
   --dsw-alias-bg-layer-2: var(--lh-glass-strong);
@@ -90,7 +86,6 @@ body {
   --dsw-specific-sidebar-fill: var(--lh-glass);
   --dsw-specific-sidebar-nav-item-active: rgba(11, 157, 142, .12);
   --dsw-specific-sidebar-nav-item-active-accent: rgba(11, 157, 142, .16);
-  --dsw-specific-sidebar-nav-item-hover: rgba(11, 157, 142, .06);
   --dsw-specific-tip: rgba(255, 255, 255, .7);
 }
 body[data-ds-dark-theme] {
@@ -101,13 +96,11 @@ body[data-ds-dark-theme] {
   --lh-ion-soft: rgba(75, 227, 208, .12);
   --lh-ion-glow: rgba(75, 227, 208, .38);
   --lh-solar: #ffb454;
-  --lh-solar-soft: rgba(255, 180, 84, .14);
   --lh-glass: rgba(7, 13, 25, .8);
   --lh-glass-strong: rgba(10, 19, 35, .9);
   --lh-glass-border: rgba(120, 214, 255, .14);
   --lh-glass-edge: rgba(160, 235, 255, .1);
   --lh-hud: rgba(75, 227, 208, .6);
-  --lh-veil: rgba(3, 6, 13, .45);
   --lh-star: 226, 240, 255;
   --lh-star-ion: 120, 240, 225;
   --lh-star-solar: 255, 200, 130;
@@ -118,7 +111,6 @@ body[data-ds-dark-theme] {
   --lh-orbit-light: #9ff7ec;
   --lh-orbit-violet: rgba(75, 227, 208, .16);
   --lh-orbit-cyan: rgba(255, 180, 84, .10);
-  --lh-hero-shade: rgba(3, 6, 13, .7);
   --lh-scene-filter: hue-rotate(-78deg) saturate(.85) brightness(.9);
   --lh-scene-opacity: 1;
   --lh-panel-glow: rgba(75, 227, 208, .18);
@@ -198,23 +190,17 @@ body[data-ds-dark-theme] {
   --dsw-specific-sidebar-fill: var(--lh-glass);
   --dsw-specific-sidebar-nav-item-active: rgba(75, 227, 208, .12);
   --dsw-specific-sidebar-nav-item-active-accent: rgba(75, 227, 208, .18);
-  --dsw-specific-sidebar-nav-item-hover: rgba(120, 214, 255, .06);
   --dsw-specific-tip: rgba(20, 36, 60, .8);
-}
-body {
-  background-color: var(--lh-void);
 }
 ::selection {
   background: var(--lh-ion-glow);
-}
-:root {
-  --dsw-focus-ring-color: var(--lh-ion);
 }
 /* Decorative motion marked `data-lh-ambient` rests while the window is in
    the background; the cosmos loop owns the `data-cosmos-idle` switch. */
 html[data-cosmos-idle] [data-lh-ambient],
 html[data-cosmos-idle] [data-lh-ambient] *,
 html[data-cosmos-idle] [data-lh-ambient]::before,
+html[data-cosmos-idle] [data-lh-ambient]::after,
 html[data-cosmos-idle] [data-lh-ambient] *::before,
 html[data-cosmos-idle] [data-lh-ambient] *::after {
   animation-play-state: paused !important;

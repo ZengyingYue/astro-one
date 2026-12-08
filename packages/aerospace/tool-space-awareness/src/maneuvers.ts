@@ -5,7 +5,7 @@
  * @module @astro-one/tool-space-awareness/maneuvers
  */
 
-import { apply3, MU_EARTH, norm, propagateSgp4, rtnMatrix, sub } from '@astro-one/astrodynamics'
+import { apply3, MS_PER_DAY, MU_EARTH, norm, planeChange, propagateSgp4, rtnMatrix, sub, vecAngle } from '@astro-one/astrodynamics'
 import type { TimedState, UtcMs, Vec3 } from '@astro-one/astrodynamics'
 import type { CatalogObject } from './catalog.ts'
 
@@ -27,12 +27,7 @@ export interface IntervalChange {
   readonly a: number
 }
 
-/**
- * Changes between consecutive element sets.
- * @param sets - element sets of one object in epoch order, epochs distinct.
- * @returns one change per consecutive pair.
- */
-export function intervalChanges(sets: readonly CatalogObject[]): IntervalChange[] {
+function intervalChanges(sets: readonly CatalogObject[]): IntervalChange[] {
   return sets.slice(1).map((later, k) => {
     const earlier = sets[k] as CatalogObject
     const dt = (later.elements.epoch - earlier.elements.epoch) / 1000
@@ -40,13 +35,12 @@ export function intervalChanges(sets: readonly CatalogObject[]): IntervalChange[
     const actual = propagateSgp4(later.elements, [later.elements.epoch])[0] as TimedState
     const before = normal(earlier.mean.i, earlier.mean.raan + earlier.mean.raanRate * dt)
     const after = normal(later.mean.i, later.mean.raan)
-    const cos = Math.min(1, Math.max(-1, before[0] * after[0] + before[1] * after[1] + before[2] * after[2]))
     return {
       from: earlier.elements.epoch,
       to: later.elements.epoch,
       deltaA: later.mean.a - earlier.mean.a,
       deltaE: later.mean.e - earlier.mean.e,
-      planeChange: Math.acos(cos),
+      planeChange: vecAngle(before, after),
       positionRtn: apply3(rtnMatrix(actual), sub(predicted.r, actual.r)),
       a: later.mean.a,
     }
@@ -82,7 +76,7 @@ function medianOf(values: readonly number[]): number {
 }
 
 /** Smallest position-residual spread used for z-scores, km; SGP4 element sets carry metre-level noise at best. */
-export const POSITION_NOISE_FLOOR_KM = 0.001
+const POSITION_NOISE_FLOOR_KM = 0.001
 
 /** Detection thresholds. */
 export interface DetectionOptions {
@@ -136,7 +130,7 @@ export interface DetectionResult {
  */
 export function detectManeuvers(sets: readonly CatalogObject[], options: DetectionOptions): DetectionResult {
   const intervals = intervalChanges(sets)
-  const days = intervals.map(c => (c.to - c.from) / 86_400_000)
+  const days = intervals.map(c => (c.to - c.from) / MS_PER_DAY)
   const decayRate = medianOf(intervals.map((c, k) => c.deltaA / (days[k] as number)))
   const residualA = intervals.map((c, k) => c.deltaA - decayRate * (days[k] as number))
   const aSpread = robustSpread(residualA)
@@ -159,7 +153,7 @@ export function detectManeuvers(sets: readonly CatalogObject[], options: Detecti
       zPlane,
       zPosition: z(norm(interval.positionRtn), positionSpread, POSITION_NOISE_FLOOR_KM),
       dvInPlane: inPlane ? (v * Math.abs(deltaAResidual)) / (2 * interval.a) : 0,
-      dvOutOfPlane: outOfPlane ? 2 * v * Math.sin(interval.planeChange / 2) : 0,
+      dvOutOfPlane: outOfPlane ? planeChange(v, interval.planeChange) : 0,
       kind: inPlane && outOfPlane ? 'combined' : inPlane ? 'in-plane' : 'out-of-plane',
     })
   })

@@ -1384,9 +1384,6 @@ importers:
       '@astro-one/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      '@astro-one/util-values':
-        specifier: workspace:*
-        version: link:../../util/values
     devDependencies:
       '@astro-one/agent':
         specifier: workspace:*
@@ -1397,12 +1394,6 @@ importers:
       '@astro-one/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@astro-one/cordis-plugin-include':
-        specifier: workspace:~
-        version: link:../../../vendor/include
-      '@astro-one/cordis-plugin-loader':
-        specifier: workspace:~
-        version: link:../../../vendor/loader
       '@astro-one/fs':
         specifier: workspace:*
         version: link:../../fs/fs
@@ -1424,15 +1415,15 @@ importers:
       '@astro-one/tools':
         specifier: workspace:*
         version: link:../../core/tools
+      '@astro-one/util-values':
+        specifier: workspace:*
+        version: link:../../util/values
 
   packages/aerospace/tool-remote-sensing:
     dependencies:
       '@astro-one/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      '@astro-one/util-values':
-        specifier: workspace:*
-        version: link:../../util/values
       geotiff:
         specifier: ^3.0.5
         version: 3.0.5
@@ -1452,12 +1443,6 @@ importers:
       '@astro-one/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@astro-one/cordis-plugin-include':
-        specifier: workspace:~
-        version: link:../../../vendor/include
-      '@astro-one/cordis-plugin-loader':
-        specifier: workspace:~
-        version: link:../../../vendor/loader
       '@astro-one/fs':
         specifier: workspace:*
         version: link:../../fs/fs
@@ -1479,6 +1464,9 @@ importers:
       '@astro-one/tools':
         specifier: workspace:*
         version: link:../../core/tools
+      '@astro-one/util-values':
+        specifier: workspace:*
+        version: link:../../util/values
 
   packages/aerospace/tool-space-awareness:
     dependencies:
@@ -5737,9 +5725,6 @@ importers:
       '@astro-one/client-test-runtime':
         specifier: workspace:*
         version: link:../../test-support/client-runtime
-      '@astro-one/client-ui-conversation':
-        specifier: workspace:*
-        version: link:../ui-conversation
       '@astro-one/client-ui-layout':
         specifier: workspace:*
         version: link:../ui-layout
@@ -5806,9 +5791,6 @@ importers:
       '@astro-one/client-test-runtime':
         specifier: workspace:*
         version: link:../../test-support/client-runtime
-      '@astro-one/client-ui-conversation':
-        specifier: workspace:*
-        version: link:../ui-conversation
       '@astro-one/client-ui-layout':
         specifier: workspace:*
         version: link:../ui-layout

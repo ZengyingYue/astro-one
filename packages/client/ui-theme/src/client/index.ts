@@ -25,11 +25,11 @@ import type { FontSettingsInjected } from './FontSettingsGroup.tsx'
 import { FontSettingsGroup } from './FontSettingsGroup.tsx'
 import { createAppearanceRowStore, createFontRowStore } from './settings-store.ts'
 import { ICON_SYMBOLS, type IconSymbolId } from '@astro-one/client-ui-primitives'
-import { installIconSprite, type IconReplacements } from './icon-sprite.ts'
+import { installIconSprite, SVG_NS, type IconReplacements } from './icon-sprite.ts'
 import { installThemeStyles } from './styles.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ThemeKey } from './locales.ts'
 import {
-  DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_FAMILY_FIELDS, FONT_ROLES, FONT_SIZE_SPECS,
+  DEFAULT_FONT_FAMILIES, DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_FAMILY_FIELDS, FONT_ROLES, FONT_SIZE_SPECS,
   fontFamilyVariable, isFontSize, isThemePreference, normalizeFontFamily, sectionFontSizes,
   THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
   type FontFamilies, type FontRole, type FontSizes, type ThemePreference, type ThemeSettings,
@@ -459,7 +459,7 @@ function bootstrapFontSizes(): FontSizes {
 /** Font lists the Host boot script wrote on `body`, read for the same first-paint reason as {@link bootstrapFontSizes}. */
 function bootstrapFontFamilies(): FontFamilies {
   /* v8 ignore next -- needs a documentless run (node e2e booting the client tree), not constructible under jsdom */
-  if (typeof document === 'undefined') return Object.freeze({ text: '', code: '', terminal: '' })
+  if (typeof document === 'undefined') return DEFAULT_FONT_FAMILIES
   const style = document.body.style
   return Object.freeze({
     text: normalizeFontFamily(style.getPropertyValue(fontFamilyVariable('text'))),
@@ -482,7 +482,8 @@ function durableFontFamilies(section: ThemeSettings): FontFamilies {
  * untyped JS through the dynamic-package façade, so the static type cannot
  * enforce the pair shape there). Returns a defensive per-token copy so later
  * caller mutation cannot reach the stored layer.
- */function validateOverrides(source: string, tokens: ThemeTokenOverrides): ThemeTokenOverrides {
+ */
+function validateOverrides(source: string, tokens: ThemeTokenOverrides): ThemeTokenOverrides {
   const validated: ThemeTokenOverrides = {}
   for (const [name, value] of Object.entries<unknown>(tokens)) {
     if (typeof value === 'string') {
@@ -504,28 +505,19 @@ function durableFontFamilies(section: ThemeSettings): FontFamilies {
   return validated
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
-
-/**
- * Reject icon replacements a sprite cannot render (untyped dynamic-package
- * callers reach this boundary, as with {@link validateOverrides}): unknown
- * symbol ids, documents without an SVG-namespace `<svg viewBox>` root,
- * document-wide `<style>` or `<script>`, and element ids outside the
- * symbol's own `<symbol id>-` namespace.
- * @returns a frozen copy of the replacements, or undefined when there are none.
- */
 function validateIcons({ id, icons }: ThemeDefinition): IconReplacements | undefined {
   // Untyped callers may pass null; treat it like an absent field.
   if (icons == null) return undefined
   const copy: Partial<Record<IconSymbolId, string>> = {}
+  const parser = typeof DOMParser === 'undefined' ? undefined : new DOMParser()
   for (const [name, markup] of Object.entries<unknown>(icons)) {
     const fail = (problem: string): never => { throw new TypeError(`theme "${id}" icon "${name}" ${problem}`) }
     if (!Object.hasOwn(ICON_SYMBOLS, name)) fail('is not an ICON_SYMBOLS id')
     if (typeof markup !== 'string') fail('must be an SVG document string')
     copy[name as IconSymbolId] = markup as string
     /* v8 ignore next -- needs a documentless run (node e2e booting the client tree), where no sprite renders either */
-    if (typeof DOMParser === 'undefined') continue
-    const root = new DOMParser().parseFromString(markup as string, 'image/svg+xml').documentElement
+    if (parser === undefined) continue
+    const root = parser.parseFromString(markup as string, 'image/svg+xml').documentElement
     if (root.namespaceURI !== SVG_NS || root.localName !== 'svg' || root.querySelector('parsererror') !== null) fail('is not a well-formed SVG-namespace <svg> document')
     if (!root.hasAttribute('viewBox')) fail('needs a viewBox')
     if (root.querySelector('style, script') !== null) fail('must not contain <style> or <script>')

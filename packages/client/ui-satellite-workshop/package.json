@@ -32,7 +32,6 @@
         "@astro-one/api-session-controller",
         "@astro-one/api-workspace-controller",
         "@astro-one/client-locale",
-        "@astro-one/client-ui-conversation",
         "@astro-one/client-ui-layout",
         "@astro-one/client-ui-sidebar",
         "@astro-one/client-ui-workspace"
@@ -55,7 +54,6 @@
     "@astro-one/client-locale": "workspace:*",
     "@astro-one/client-store": "workspace:*",
     "@astro-one/client-test-runtime": "workspace:*",
-    "@astro-one/client-ui-conversation": "workspace:*",
     "@astro-one/client-ui-layout": "workspace:*",
     "@astro-one/client-ui-primitives": "workspace:*",
     "@astro-one/client-ui-renderer": "workspace:*",

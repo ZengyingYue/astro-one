@@ -21,7 +21,8 @@ export const HALF_PI = Math.PI / 2
 /** Full turn in radians. */
 export const TAU = Math.PI * 2
 
-const UP = new Vector3(0, 1, 0)
+/** Unit +Y axis vector. */
+export const UP = new Vector3(0, 1, 0)
 
 /**
  * Add a mesh to `group` at a position and optional Euler rotation.
@@ -119,11 +120,12 @@ export function ringBolts(
   material: Material,
   phase = 0,
 ): void {
+  const geo = new CylinderGeometry(boltR, boltR, boltH, 6)
   for (let i = 0; i < count; i++) {
     const angle = phase + (TAU * i) / count
     put(
       group,
-      new CylinderGeometry(boltR, boltR, boltH, 6),
+      geo,
       material,
       [Math.cos(angle) * radius, y, Math.sin(angle) * radius],
       [0, angle, 0],
@@ -193,6 +195,17 @@ export function reflectorDish(
 }
 
 /**
+ * Outer radius along a smooth Rao-style parabolic bell nozzle contour.
+ * @param throat - throat radius at `u = 0`.
+ * @param exit - exit radius at `u = 1`.
+ * @param u - normalized axial position in `[0, 1]`.
+ * @returns outer nozzle radius at `u`.
+ */
+export function bellNozzleRadius(throat: number, exit: number, u: number): number {
+  return throat + (exit - throat) * (1 - Math.pow(1 - u, 1.85))
+}
+
+/**
  * Smooth Rao-style bell thruster nozzle opening toward +Y with realistic throat and exit lip.
  * @param throat - throat radius at `y = 0`.
  * @param exit - exit radius at `y = length`.
@@ -209,11 +222,7 @@ export function bellNozzle(
   radialSegments = 32,
 ): LatheGeometry {
   const steps = 16
-  const outer = (u: number): number => {
-    // Smooth parabolic expansion with high initial slope tapering near the exit lip.
-    const contour = 1 - Math.pow(1 - u, 1.85)
-    return throat + (exit - throat) * contour
-  }
+  const outer = (u: number): number => bellNozzleRadius(throat, exit, u)
   const profile: Vector2[] = []
   for (let i = 0; i <= steps; i++) {
     const u = i / steps

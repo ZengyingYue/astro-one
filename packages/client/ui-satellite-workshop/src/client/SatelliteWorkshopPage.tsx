@@ -49,6 +49,8 @@ export type SatelliteWorkshopPageProps =
 /** How long a notice stays on screen. */
 const NOTICE_MS = 3_200
 
+const PARTS_BY_CATEGORY = new Map(CATEGORIES.map(category => [category, PARTS.filter(part => part.category === category)]))
+
 /**
  * Render the workshop.
  * @param props - the store share, the dictionary, and the evaluation hand-off.
@@ -65,13 +67,20 @@ export function SatelliteWorkshopPage(props: SatelliteWorkshopPageProps): ReactN
   const mission = missionOf(state.missionId)
   const derived = useMemo(() => {
     const slots = slotsOf(bus)
-    const mounts = mountsOf(state)
+    const mounts = mountsOf({ busId: bus.id, mounts: state.mounts })
     const budgets = computeBudgets(bus, mounts, mission)
     const findings = findIssues(mounts, mission, budgets)
     return { slots, mounts, budgets, findings }
-  }, [bus, mission, state.busId, state.mounts])
+  }, [bus, mission, state.mounts])
   const { slots, mounts, budgets, findings } = derived
   const held = state.held === null ? undefined : findPart(state.held)
+  const heldKind = held?.mount ?? null
+  const view = useMemo(
+    () => ({ bus, slots, mounts, heldKind, focus: state.focus, exploded: state.exploded }),
+    [bus, slots, mounts, heldKind, state.focus, state.exploded],
+  )
+  const lines = useMemo(() => budgetLines(t, budgets, findings), [t, budgets, findings])
+  const hasPreset = PRESETS.some(preset => preset.missionId === mission.id)
   const focusSlot = slots.find(slot => slot.id === state.focus)
   const focusPart = mounts.find(mount => mount.slot.id === state.focus)?.part
   const say = (text: string): void => { setNotice(current => ({ seq: (current?.seq ?? 0) + 1, text })) }
@@ -124,7 +133,7 @@ export function SatelliteWorkshopPage(props: SatelliteWorkshopPageProps): ReactN
           {CATEGORIES.map(category => (
             <section key={category} className={css.category}>
               <h3 className={css.categoryTitle}>{categoryName(t, category)}</h3>
-              {PARTS.filter(part => part.category === category).map(part => (
+              {(PARTS_BY_CATEGORY.get(category) ?? []).map(part => (
                 <button
                   key={part.id}
                   type="button"
@@ -153,7 +162,7 @@ export function SatelliteWorkshopPage(props: SatelliteWorkshopPageProps): ReactN
             unavailableClassName={css.unavailable}
             loading={t('benchLoading')}
             dragType={PART_DRAG_TYPE}
-            view={{ bus, slots, mounts, heldKind: held?.mount ?? null, focus: state.focus, exploded: state.exploded }}
+            view={view}
             kindOf={partId => findPart(partId)?.mount}
             label={t('viewport')}
             unavailable={t('webglUnavailable')}
@@ -183,8 +192,8 @@ export function SatelliteWorkshopPage(props: SatelliteWorkshopPageProps): ReactN
             <Button
               variant="toolbar"
               size="sm"
-              disabled={!PRESETS.some(preset => preset.missionId === mission.id)}
-              title={PRESETS.some(preset => preset.missionId === mission.id) ? undefined : t('presetNone')}
+              disabled={!hasPreset}
+              title={hasPreset ? undefined : t('presetNone')}
               onClick={() => { actions.loadPreset(mission.id) }}
             >
               {t('preset')}
@@ -213,7 +222,7 @@ export function SatelliteWorkshopPage(props: SatelliteWorkshopPageProps): ReactN
           <section className={css.block}>
             <h2 className={css.sectionTitle}>{t('budgets')}</h2>
             <ul className={css.budgets}>
-              {budgetLines(t, budgets, findings).map(line => (
+              {lines.map(line => (
                 <li key={line.id} className={css.budget} data-severity={line.severity ?? 'ok'}>
                   <span className={css.budgetLabel}>{line.label}</span>
                   <span className={css.budgetValue}>{line.value}</span>

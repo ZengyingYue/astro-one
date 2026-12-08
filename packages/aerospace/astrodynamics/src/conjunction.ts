@@ -6,7 +6,7 @@
  * @module @astro-one/astrodynamics/conjunction
  */
 
-import { apply3, cross, dot, mul3, norm, sub, transpose3, unit } from './linalg.ts'
+import { apply3, cross, dot, mul3, norm, scale, sub, transpose3, unit } from './linalg.ts'
 import { rtnMatrix } from './frames.ts'
 import type { Mat3, StateVector, UtcMs, Vec3 } from './types.ts'
 
@@ -93,8 +93,8 @@ function describe(primary: Trajectory, secondary: Trajectory, tca: UtcMs): Close
  * @returns 3×3 inertial covariance, km².
  */
 export function rtnToInertialCovariance(state: StateVector, rtnCovariance: Mat3): Mat3 {
-  const m = transpose3(rtnMatrix(state))
-  return mul3(mul3(m, rtnCovariance), transpose3(m))
+  const rtn = rtnMatrix(state)
+  return mul3(mul3(transpose3(rtn), rtnCovariance), rtn)
 }
 
 /** Encounter-plane probability result. */
@@ -110,6 +110,20 @@ export interface CollisionProbability {
 }
 
 /**
+ * Alfano maximum short-encounter collision probability over covariance scale (small-radius form).
+ * @param relativePosition - secondary minus primary position at TCA, km.
+ * @param relativeVelocity - secondary minus primary velocity at TCA, km/s.
+ * @param hardBodyRadius - combined hard-body radius, km.
+ * @returns maximum collision probability in `[0, 1]`.
+ */
+export function alfanoMaxPc(relativePosition: Vec3, relativeVelocity: Vec3, hardBodyRadius: number): number {
+  const z = unit(relativeVelocity)
+  const missDistance = norm(sub(relativePosition, scale(z, dot(relativePosition, z))))
+  const pcMax = missDistance <= hardBodyRadius ? 1 : (hardBodyRadius * hardBodyRadius) / (Math.E * missDistance * missDistance)
+  return Math.min(1, pcMax)
+}
+
+/**
  * Short-encounter (2D) collision probability.
  * @param relativePosition - secondary minus primary position at TCA, km.
  * @param relativeVelocity - secondary minus primary velocity at TCA, km/s.
@@ -121,7 +135,7 @@ export function collisionProbability2D(
   relativePosition: Vec3, relativeVelocity: Vec3, combinedCovariance: Mat3, hardBodyRadius: number,
 ): CollisionProbability {
   const z = unit(relativeVelocity)
-  const miss = sub(relativePosition, scaleV(z, dot(relativePosition, z)))
+  const miss = sub(relativePosition, scale(z, dot(relativePosition, z)))
   const missDistance = norm(miss)
   const x = missDistance > 0 ? unit(miss) : unit(anyPerpendicular(z))
   const y = cross(z, x)
@@ -136,27 +150,32 @@ export function collisionProbability2D(
   const iyy = cxx / det
   const norm2 = 1 / (2 * Math.PI * Math.sqrt(det))
   // Polar Gauss–Legendre (radius) × trapezoid (angle, spectrally accurate for periodic integrands).
+  const halfR = hardBodyRadius / 2
+  const nRad = GL_NODES.length
+  const rhos = new Float64Array(nRad)
+  const radWeights = new Float64Array(nRad)
+  for (let k = 0; k < nRad; k++) {
+    const rho = halfR * ((GL_NODES[k] as number) + 1)
+    rhos[k] = rho
+    radWeights[k] = (GL_WEIGHTS[k] as number) * halfR * rho
+  }
   let pc = 0
   const nTheta = 128
   for (let a = 0; a < nTheta; a++) {
     const theta = (2 * Math.PI * a) / nTheta
     const c = Math.cos(theta)
     const s = Math.sin(theta)
-    for (let k = 0; k < GL_NODES.length; k++) {
-      const rho = (hardBodyRadius / 2) * ((GL_NODES[k] as number) + 1)
+    for (let k = 0; k < nRad; k++) {
+      const rho = rhos[k] as number
       const px = missDistance + rho * c
       const py = rho * s
       const q = ixx * px * px + 2 * ixy * px * py + iyy * py * py
-      pc += (GL_WEIGHTS[k] as number) * (hardBodyRadius / 2) * rho * Math.exp(-q / 2)
+      pc += (radWeights[k] as number) * Math.exp(-q / 2)
     }
   }
   pc *= norm2 * ((2 * Math.PI) / nTheta)
   const pcMax = missDistance <= hardBodyRadius ? 1 : (hardBodyRadius * hardBodyRadius) / (Math.E * missDistance * missDistance)
   return { pc: Math.min(1, pc), pcMax: Math.min(1, pcMax), encounterCovariance: [[cxx, cxy], [cxy, cyy]], missDistance }
-}
-
-function scaleV(a: Vec3, k: number): Vec3 {
-  return [a[0] * k, a[1] * k, a[2] * k]
 }
 
 function anyPerpendicular(z: Vec3): Vec3 {

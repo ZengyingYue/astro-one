@@ -6,7 +6,7 @@
  * @module @astro-one/astrodynamics/attitude
  */
 
-import { cholInverse, cross, dot, mul3, norm, sub, symmetricEigen, unit } from './linalg.ts'
+import { apply3, cholInverse, cross, dot, mul3, norm, sub, symmetricEigen, unit } from './linalg.ts'
 import type { Mat3, Matrix, Vec3 } from './types.ts'
 
 /** One vector observation. */
@@ -97,8 +97,7 @@ export function dcmToEuler321(a: Mat3): Vec3 {
 
 function lossAt(dcm: Mat3, obs: readonly VectorObservation[], weights: readonly number[]): number {
   return obs.reduce((sum, o, i) => {
-    const predicted: Vec3 = [dot(dcm[0], o.reference), dot(dcm[1], o.reference), dot(dcm[2], o.reference)]
-    const d = sub(unit(o.body), predicted)
+    const d = sub(unit(o.body), apply3(dcm, o.reference))
     return sum + ((weights[i] as number) * dot(d, d)) / 2
   }, 0)
 }
@@ -214,7 +213,7 @@ export function quest(obs: readonly VectorObservation[]): AttitudeSolution {
     const m = sM.map((row, i) => row.map((v, j) => (i === j ? lambda + sigma : 0) - v))
     const det = det3(m)
     if (Math.abs(det) < 1e-6) continue
-    const p = solve3(m, z)
+    const p = solve3(m, z, det)
     const qr = canonical([p[0], p[1], p[2], 1])
     // Undo the frame flip: b = A′·F·r, so A = A′·F.
     const q = f === 0 ? qr : dcmToQuaternion(mul3(quaternionToDcm(qr), FLIPS[f - 1] as Mat3))
@@ -271,9 +270,8 @@ function adjTrace(m: number[][]): number {
   return e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1) + e(0, 0) * e(2, 2) - e(0, 2) * e(2, 0) + e(0, 0) * e(1, 1) - e(0, 1) * e(1, 0)
 }
 
-function solve3(m: number[][], v: Vec3): Vec3 {
+function solve3(m: number[][], v: Vec3, d: number): Vec3 {
   const [a, b, c] = [row3(m, 0), row3(m, 1), row3(m, 2)]
-  const d = dot(a, cross(b, c))
   const cols: [Vec3, Vec3, Vec3] = [[a[0], b[0], c[0]], [a[1], b[1], c[1]], [a[2], b[2], c[2]]]
   const x = dot(v, cross(cols[1], cols[2])) / d
   const y = dot(cols[0], cross(v, cols[2])) / d

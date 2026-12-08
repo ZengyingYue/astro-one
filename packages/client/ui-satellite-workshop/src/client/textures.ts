@@ -8,6 +8,7 @@ import {
   DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace,
   UnsignedByteType,
 } from 'three'
+import { TAU } from './geometry.ts'
 
 /** A paired set of seamless PBR maps for one surface finish. */
 export interface TextureSet {
@@ -453,7 +454,7 @@ function createCoilTextures(size: number): TextureSet {
   const windings = 32
   for (let y = 0; y < size; y++) {
     const v = y / size
-    const strand = Math.sin(v * windings * Math.PI * 2) * 0.5 + 0.5
+    const strand = Math.sin(v * windings * TAU) * 0.5 + 0.5
     const ridge = Math.pow(strand, 0.65)
     for (let x = 0; x < size; x++) {
       const idx = y * size + x

@@ -272,7 +272,7 @@
 }
 
 .budget[data-severity='warning'] .meterFill {
-  background: var(--dsw-alias-state-warning-primary);
+  background: var(--dsw-alias-state-warn-primary);
 }
 
 .budget[data-severity='error'] .meterFill {

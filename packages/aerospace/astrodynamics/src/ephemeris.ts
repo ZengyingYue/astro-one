@@ -12,14 +12,15 @@ import type { UtcMs, Vec3 } from './types.ts'
 
 /** Obliquity of the ecliptic at J2000, rad. */
 const EPS_J2000 = 23.43929111 * DEG
+const COS_EPS_J2000 = Math.cos(EPS_J2000)
+const SIN_EPS_J2000 = Math.sin(EPS_J2000)
 
 function eclipticToEquatorial(lon: number, lat: number, r: number): Vec3 {
-  const x = r * Math.cos(lat) * Math.cos(lon)
-  const y = r * Math.cos(lat) * Math.sin(lon)
+  const cosLat = Math.cos(lat)
+  const x = r * cosLat * Math.cos(lon)
+  const y = r * cosLat * Math.sin(lon)
   const z = r * Math.sin(lat)
-  const c = Math.cos(EPS_J2000)
-  const s = Math.sin(EPS_J2000)
-  return [x, c * y - s * z, s * y + c * z]
+  return [x, COS_EPS_J2000 * y - SIN_EPS_J2000 * z, SIN_EPS_J2000 * y + COS_EPS_J2000 * z]
 }
 
 /**

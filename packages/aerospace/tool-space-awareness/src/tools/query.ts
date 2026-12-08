@@ -4,7 +4,7 @@
  * @module @astro-one/tool-space-awareness/tools/query
  */
 
-import { DEG, formatUtc, R_EARTH } from '@astro-one/astrodynamics'
+import { DEG, formatUtc, R_EARTH, TWO_PI } from '@astro-one/astrodynamics'
 import type { Context } from '@astro-one/cordis'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
@@ -42,10 +42,10 @@ interface ObjectRow {
   geo_drift_deg_per_day: number | null
 }
 
-function row(object: CatalogObject): ObjectRow {
+function row(object: CatalogObject, includeGeo: boolean): ObjectRow {
   const m = object.mean
   const regime = orbitRegime(m)
-  const geo = regime === 'GEO' || regime === 'IGO' || regime === 'EGO' ? geoView(object) : undefined
+  const geo = includeGeo && (regime === 'GEO' || regime === 'IGO' || regime === 'EGO') ? geoView(object) : undefined
   return {
     name: object.name,
     catalog_number: object.catalogNumber,
@@ -57,7 +57,7 @@ function row(object: CatalogObject): ObjectRow {
     raan_deg: roundTo(m.raan / DEG, 4),
     perigee_alt_km: roundTo(m.a * (1 - m.e) - R_EARTH, 3),
     apogee_alt_km: roundTo(m.a * (1 + m.e) - R_EARTH, 3),
-    period_min: roundTo((2 * Math.PI) / m.meanMotion / 60, 4),
+    period_min: roundTo(TWO_PI / m.meanMotion / 60, 4),
     bstar: Number(m.bstar.toPrecision(6)),
     geo_longitude_deg: geo === undefined ? null : roundTo(geo.longitudeDeg, 4),
     geo_drift_deg_per_day: geo === undefined ? null : roundTo(geo.driftDegPerDay, 5),
@@ -134,14 +134,14 @@ export function queryTool(ctx: Context, bounds: Bounds): ToolDefinition {
       const limit = args.limit ?? bounds.maxResults
       if (!(Number.isInteger(limit) && limit >= 1 && limit <= bounds.maxResults)) throw new Error(`limit must be an integer from 1 to ${String(bounds.maxResults)}`)
       const catalog = await readCatalog(ctx, exec, args.catalog_path, bounds)
-      const rows = catalog.objects.map(row)
+      const entries = catalog.objects.map(object => ({ object, row: row(object, false) }))
       const counts = new Map<Regime, number>()
-      for (const r of rows) counts.set(r.regime, (counts.get(r.regime) ?? 0) + 1)
+      for (const e of entries) counts.set(e.row.regime, (counts.get(e.row.regime) ?? 0) + 1)
       const needle = args.name_contains?.toLowerCase()
       const numbers = args.catalog_numbers === undefined ? undefined : new Set(args.catalog_numbers.map(n => n.trim().padStart(5, '0')))
       const within = (x: number, lo: number | undefined, hi: number | undefined): boolean =>
         (lo === undefined || x >= lo) && (hi === undefined || x <= hi)
-      const matched = rows.filter(r => (args.regimes === undefined || args.regimes.includes(r.regime))
+      const matched = entries.filter(({ row: r }) => (args.regimes === undefined || args.regimes.includes(r.regime))
         && (needle === undefined || r.name.toLowerCase().includes(needle))
         && (numbers === undefined || numbers.has(r.catalog_number))
         && within(r.perigee_alt_km, args.min_perigee_alt_km, args.max_perigee_alt_km)
@@ -150,16 +150,21 @@ export function queryTool(ctx: Context, bounds: Bounds): ToolDefinition {
       const key = args.sort_by ?? 'catalog_number'
       const value = (r: ObjectRow): number | string => (key === 'inclination_deg' ? r.i_deg : r[key])
       matched.sort((a, b) => {
-        const x = value(a)
-        const y = value(b)
+        const x = value(a.row)
+        const y = value(b.row)
         return x < y ? -1 : x > y ? 1 : 0
+      })
+      const objects = matched.slice(0, limit).map(({ object, row: r }) => {
+        if (r.regime !== 'GEO' && r.regime !== 'IGO' && r.regime !== 'EGO') return r
+        const geo = geoView(object)
+        return { ...r, geo_longitude_deg: roundTo(geo.longitudeDeg, 4), geo_drift_deg_per_day: roundTo(geo.driftDegPerDay, 5) }
       })
       return {
         total_objects: catalog.objects.length,
         rejected_entries: catalog.rejected.length,
         regime_counts: REGIMES.filter(r => counts.has(r)).map(r => ({ regime: r, count: counts.get(r) as number })),
         matched: matched.length,
-        objects: matched.slice(0, limit),
+        objects,
       }
     },
   })

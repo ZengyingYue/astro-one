@@ -195,7 +195,6 @@
     "constraints": "tsx scripts/check-workspace-constraints.ts",
     "doc-sync": "tsx scripts/run-gates.ts doc-sync",
     "hygiene": "tsx scripts/run-gates.ts hygiene",
-    "publish:npm-baseline": "tsx scripts/publish-npm-baseline.ts",
     "release:astro-one": "tsx scripts/release/bump.ts --family astro-one",
     "release:vendor": "tsx scripts/release/bump.ts --family vendor",
     "release:verify": "tsx scripts/release/verify.ts",

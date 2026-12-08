@@ -14,7 +14,7 @@ import { uniqueRepoFiles } from './repo-files.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
-/** Files to check: doc-typecheck's scope, system-prompt expected outputs, and the AGENTS.md pair. */
+/** Files to check: doc-typecheck's scope and system-prompt expected outputs. */
 const PATTERNS = [
   'README.md',
   'README.zh.md',
@@ -24,9 +24,6 @@ const PATTERNS = [
   'packages/*/*/docs/*.md',
   'snapshots/**/system-prompt.expected.md',
   'packages/**/system-prompt.expected.md',
-  'AGENTS.md',
-  'packages/AGENTS.md',
-  'snapshots/AGENTS.md',
 ]
 
 /** A located hard-wrap: a prose paragraph spanning more than one source line. */

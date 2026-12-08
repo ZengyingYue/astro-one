@@ -4,6 +4,7 @@
  * @module @astro-one/astrodynamics/linalg
  */
 
+import { TWO_PI } from './constants.ts'
 import type { Mat3, Matrix, Vec3 } from './types.ts'
 
 /**
@@ -75,6 +76,16 @@ export function unit(a: Vec3): Vec3 {
   const n = norm(a)
   if (n === 0) throw new Error('cannot normalize the zero vector')
   return scale(a, 1 / n)
+}
+
+/**
+ * Angle between two non-zero vectors in [0, π].
+ * @param a - first vector.
+ * @param b - second vector.
+ * @returns angle between `a` and `b`, rad.
+ */
+export function vecAngle(a: Vec3, b: Vec3): number {
+  return Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (norm(a) * norm(b)))))
 }
 
 /**
@@ -268,14 +279,7 @@ export function cholesky(a: Matrix): Matrix {
   return l
 }
 
-/**
- * Solve a·x = b for symmetric positive-definite `a`.
- * @param a - symmetric positive-definite matrix.
- * @param b - right-hand side.
- * @returns x.
- */
-export function cholSolve(a: Matrix, b: readonly number[]): number[] {
-  const l = cholesky(a)
+function cholSolveFactor(l: Matrix, b: readonly number[]): number[] {
   const n = b.length
   const y = new Array<number>(n).fill(0)
   for (let i = 0; i < n; i++) {
@@ -293,17 +297,29 @@ export function cholSolve(a: Matrix, b: readonly number[]): number[] {
 }
 
 /**
+ * Solve a·x = b for symmetric positive-definite `a`.
+ * @param a - symmetric positive-definite matrix.
+ * @param b - right-hand side.
+ * @returns x.
+ */
+export function cholSolve(a: Matrix, b: readonly number[]): number[] {
+  return cholSolveFactor(cholesky(a), b)
+}
+
+/**
  * Inverse of a symmetric positive-definite matrix.
  * @param a - symmetric positive-definite matrix.
  * @returns a⁻¹.
  */
 export function cholInverse(a: Matrix): Matrix {
+  const l = cholesky(a)
   const n = a.length
   const inv = zeros(n, n)
+  const e = new Array<number>(n).fill(0)
   for (let j = 0; j < n; j++) {
-    const e = new Array<number>(n).fill(0)
     e[j] = 1
-    const col = cholSolve(a, e)
+    const col = cholSolveFactor(l, e)
+    e[j] = 0
     for (let i = 0; i < n; i++) (inv[i] as number[])[j] = col[i] as number
   }
   return symmetrize(inv)
@@ -373,9 +389,8 @@ export function symmetricEigen(input: Matrix): { values: number[]; vectors: Matr
  * @returns the equivalent angle in [0, 2π).
  */
 export function wrap2pi(angle: number): number {
-  const twoPi = 2 * Math.PI
-  const r = angle % twoPi
-  return r < 0 ? r + twoPi : r
+  const r = angle % TWO_PI
+  return r < 0 ? r + TWO_PI : r
 }
 
 /**
@@ -385,5 +400,45 @@ export function wrap2pi(angle: number): number {
  */
 export function wrapPi(angle: number): number {
   const r = wrap2pi(angle)
-  return r > Math.PI ? r - 2 * Math.PI : r
+  return r > Math.PI ? r - TWO_PI : r
+}
+
+/**
+ * Golden-section search for a maximizer of a unimodal scalar function on `[a, b]`.
+ * @param f - objective to maximize.
+ * @param a - lower bracket endpoint.
+ * @param b - upper bracket endpoint.
+ * @param iterations - maximum bracket-shrinking steps.
+ * @param tolerance - stop once the bracket width is at most this value.
+ * @returns midpoint of the final bracket.
+ */
+export function goldenSectionMax(
+  f: (x: number) => number, a: number, b: number, iterations: number, tolerance = 0,
+): number {
+  const g = (Math.sqrt(5) - 1) / 2
+  let lo = a
+  let hi = b
+  if (iterations <= 0 || hi - lo <= tolerance) return (lo + hi) / 2
+  let c = hi - g * (hi - lo)
+  let d = lo + g * (hi - lo)
+  let fc = f(c)
+  let fd = f(d)
+  for (let i = 0; i < iterations && hi - lo > tolerance; i++) {
+    if (fc > fd) {
+      hi = d
+      if (i + 1 >= iterations || hi - lo <= tolerance) break
+      d = c
+      fd = fc
+      c = hi - g * (hi - lo)
+      fc = f(c)
+    } else {
+      lo = c
+      if (i + 1 >= iterations || hi - lo <= tolerance) break
+      c = d
+      fc = fd
+      d = lo + g * (hi - lo)
+      fd = f(d)
+    }
+  }
+  return (lo + hi) / 2
 }

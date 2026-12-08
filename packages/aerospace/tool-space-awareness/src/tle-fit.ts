@@ -7,7 +7,7 @@
  */
 
 import {
-  cholSolve, DEG, MU_EARTH, norm, ommFromRecord, parseOmm, propagateSgp4, stateToElements, sub, TWO_PI,
+  cholSolve, DEG, MU_EARTH, norm, ommFromRecord, parseOmm, propagateSgp4, stateToElements, sub, TWO_PI, zeros,
 } from '@astro-one/astrodynamics'
 import type { Matrix, Sgp4Elements, StateVector, UtcMs, Vec3 } from '@astro-one/astrodynamics'
 
@@ -137,15 +137,8 @@ export interface PositionSample {
   readonly r: Vec3
 }
 
-/**
- * Position residual vector of an element set.
- * @param elements - element set.
- * @param samples - target positions.
- * @returns concatenated x, y, z residuals, km.
- * @throws When SGP4 fails at a sample time.
- */
-export function positionResiduals(elements: Sgp4Elements, samples: readonly PositionSample[]): number[] {
-  return propagateSgp4(elements, samples.map(s => s.t)).flatMap((state, k) => [...sub(state.r, (samples[k] as PositionSample).r)])
+function positionResiduals(elements: Sgp4Elements, samples: readonly PositionSample[], times: readonly UtcMs[]): number[] {
+  return propagateSgp4(elements, times).flatMap((state, k) => [...sub(state.r, (samples[k] as PositionSample).r)])
 }
 
 /** Fit controls. */
@@ -186,9 +179,10 @@ export function fitElementSet(
   initial: EquinoctialSet, samples: readonly PositionSample[], build: (q: EquinoctialSet) => Sgp4Elements, options: FitOptions,
 ): FitResult {
   const keys = options.fitBstar ? KEYS : KEYS.slice(0, 6)
+  const times = samples.map(s => s.t)
   const cost = (q: EquinoctialSet): { r: number[]; c: number } => {
     try {
-      const r = positionResiduals(build(q), samples)
+      const r = positionResiduals(build(q), samples, times)
       return { r, c: r.reduce((s, x) => s + x * x, 0) }
     } catch (invalid) {
       // A trial set that SGP4 rejects or that decays is a rejected Levenberg–Marquardt step.
@@ -204,9 +198,16 @@ export function fitElementSet(
   let converged = false
   while (iterations < options.maxIterations && !converged) {
     iterations += 1
-    const jacobian = keys.map(key => positionResiduals(build({ ...q, [key]: q[key] + STEPS[key] }), samples)
+    const jacobian = keys.map(key => positionResiduals(build({ ...q, [key]: q[key] + STEPS[key] }), samples, times)
       .map((x, i) => (x - (current.r[i] as number)) / STEPS[key]))
-    const normal: Matrix = keys.map((_, a) => keys.map((__, b) => dotRows(jacobian[a] as number[], jacobian[b] as number[])))
+    const normal: Matrix = zeros(keys.length, keys.length)
+    for (let a = 0; a < keys.length; a++) {
+      for (let b = a; b < keys.length; b++) {
+        const v = dotRows(jacobian[a] as number[], jacobian[b] as number[])
+        ;(normal[a] as number[])[b] = v
+        ;(normal[b] as number[])[a] = v
+      }
+    }
     const gradient = keys.map((_, a) => -dotRows(jacobian[a] as number[], current.r))
     let accepted = false
     for (let attempt = 0; attempt < 12 && !accepted; attempt++) {

@@ -205,14 +205,16 @@ export function solveUniversal(r0: number, vr0: number, alpha: number, dt: numbe
     ? sqmu * dt * alpha
     : Math.sign(dt) * Math.sqrt(Math.max(r0, 1)) * Math.cbrt(Math.abs(sqmu * dt / Math.max(r0, 1)))
   const nLag = 5
+  const k = (r0 * vr0) / sqmu
+  const oneMinusAlphaR0 = 1 - alpha * r0
+  const sqmuDt = sqmu * dt
   for (let i = 0; i < 200; i++) {
     const z = alpha * chi * chi
     const c = stumpffC(z)
     const s = stumpffS(z)
-    const k = (r0 * vr0) / sqmu
-    const f = k * chi * chi * c + (1 - alpha * r0) * chi * chi * chi * s + r0 * chi - sqmu * dt
-    const fp = k * chi * (1 - z * s) + (1 - alpha * r0) * chi * chi * c + r0
-    const fpp = k * (1 - z * c) + (1 - alpha * r0) * chi * (1 - z * s)
+    const f = k * chi * chi * c + oneMinusAlphaR0 * chi * chi * chi * s + r0 * chi - sqmuDt
+    const fp = k * chi * (1 - z * s) + oneMinusAlphaR0 * chi * chi * c + r0
+    const fpp = k * (1 - z * c) + oneMinusAlphaR0 * chi * (1 - z * s)
     const disc = Math.sqrt(Math.abs((nLag - 1) ** 2 * fp * fp - nLag * (nLag - 1) * f * fpp))
     const delta = (nLag * f) / (fp + Math.sign(fp) * disc)
     chi -= delta

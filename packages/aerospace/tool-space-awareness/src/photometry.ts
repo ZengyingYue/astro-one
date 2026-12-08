@@ -6,8 +6,8 @@
  */
 
 import {
-  apply3, DEG, dot, enuMatrix, gcrfToItrf, geodeticToItrf, lookAngles, moonPosition, norm, propagateSgp4, siteGcrf, sub, sunlitFraction,
-  sunPosition, temeToGcrf,
+  apply3, DEG, earthOrientation, enuMatrix, gcrfToTod, geodeticToItrf, moonPosition, mul3, norm, propagateSgp4, rot3,
+  scale, sub, sunlitFraction, sunPosition, transpose3, vecAngle, wrap2pi,
 } from '@astro-one/astrodynamics'
 import type { Geodetic, Sgp4Elements, TimedState, UtcMs, Vec3 } from '@astro-one/astrodynamics'
 
@@ -99,42 +99,43 @@ export interface OpticalSample {
  */
 export function opticalSample(elements: Sgp4Elements, site: Geodetic, model: BrightnessModel, t: UtcMs): OpticalSample {
   const teme = propagateSgp4(elements, [t])[0] as TimedState
-  const object = temeToGcrf(teme, t)
-  const observer = siteGcrf(site, t).r
+  const o = earthOrientation(t)
+  const toTod = gcrfToTod(o)
+  const toPef = mul3(rot3(o.gast), toTod)
+  const toItrf = mul3(o.polarMotion, toPef)
+  const fromItrf = transpose3(toItrf)
+  const temeToGcrf3 = transpose3(mul3(rot3(o.gast - o.gmst), toTod))
+  const objectR = apply3(temeToGcrf3, teme.r)
+  const siteItrf = geodeticToItrf(site)
+  const enu = enuMatrix(site.lat, site.lon)
+  const observer = apply3(fromItrf, siteItrf)
   const sun = sunPosition(t)
-  const rho = sub(object.r, observer)
+  const rho = sub(objectR, observer)
   const range = norm(rho)
-  const look = lookAngles(site, gcrfToItrf(object, t))
-  const toSun = sub(sun, object.r)
-  const phase = angle(toSun, scaleBy(rho, -1))
-  const sunlit = sunlitFraction(object.r, sun)
-  const sunEnu = apply3(enuMatrix(site.lat, site.lon), sub(gcrfToItrf({ r: sun, v: [0, 0, 0] }, t).r, geodeticToItrf(site)))
+  const objEnu = apply3(enu, sub(apply3(toItrf, objectR), siteItrf))
+  const az = wrap2pi(Math.atan2(objEnu[0], objEnu[1]))
+  const el = Math.asin(objEnu[2] / range)
+  const toSun = sub(sun, objectR)
+  const phase = vecAngle(toSun, scale(rho, -1))
+  const sunlit = sunlitFraction(objectR, sun)
+  const sunEnu = apply3(enu, sub(apply3(toItrf, sun), siteItrf))
   const magnitude = sunlit === 0
     ? Infinity
     : model.standardMagnitude - 2.5 * Math.log10(diffusePhase(phase) * sunlit) + 5 * Math.log10(range / 1000)
-      + (look.el > 0 ? model.extinction * airMass(look.el) : Infinity)
-  const ra = Math.atan2(rho[1], rho[0])
+      + (el > 0 ? model.extinction * airMass(el) : Infinity)
   return {
     t,
-    az: look.az,
-    el: look.el,
+    az,
+    el,
     range,
-    ra: ra < 0 ? ra + 2 * Math.PI : ra,
+    ra: wrap2pi(Math.atan2(rho[1], rho[0])),
     dec: Math.asin(rho[2] / range),
     phase,
     sunlit,
     sunElevation: Math.asin(sunEnu[2] / norm(sunEnu)),
-    moonSeparation: angle(rho, sub(moonPosition(t), observer)),
+    moonSeparation: vecAngle(rho, sub(moonPosition(t), observer)),
     magnitude,
   }
-}
-
-function scaleBy(v: Vec3, k: number): Vec3 {
-  return [v[0] * k, v[1] * k, v[2] * k]
-}
-
-function angle(a: Vec3, b: Vec3): number {
-  return Math.acos(Math.min(1, Math.max(-1, dot(a, b) / (norm(a) * norm(b)))))
 }
 
 /**
@@ -204,7 +205,7 @@ export function opticalWindows(
       openAtEnd: atEnd,
       brightest,
       faintestMagnitude: Math.max(...samples.map(s => s.magnitude)),
-      angularRate: angle(raDecVector(brightest), raDecVector(next)),
+      angularRate: vecAngle(raDecVector(brightest), raDecVector(next)),
     })
     open = undefined
   }

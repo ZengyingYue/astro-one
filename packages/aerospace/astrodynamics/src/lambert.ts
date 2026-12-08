@@ -103,7 +103,7 @@ function hyp2f1b(x: number): number {
   let res = 1
   let term = 1
   for (let i = 0; i < 1000; i++) {
-    term = (term * (3 + i) * (1 + i)) / (2.5 + i) * x / (i + 1)
+    term = (term * (3 + i)) / (2.5 + i) * x
     const next = res + term
     if (next === res) return next
     res = next

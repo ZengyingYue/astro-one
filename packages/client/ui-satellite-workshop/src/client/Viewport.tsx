@@ -6,7 +6,7 @@
  */
 
 import {
-  useEffect, useRef, useState,
+  useEffect, useMemo, useRef, useState,
   type CanvasHTMLAttributes, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode,
 } from 'react'
 import { ACESFilmicToneMapping, PCFShadowMap, SRGBColorSpace, WebGLRenderer } from 'three'
@@ -118,7 +118,10 @@ export function Viewport(props: ViewportProps): ReactNode {
   const pressRef = useRef<Press | null>(null)
   // The mount kind of a part being dragged off its slot highlights where it can go.
   const [dragKind, setDragKind] = useState<MountKind | null>(null)
-  const shown: BenchView = dragKind === null ? view : { ...view, heldKind: dragKind }
+  const shown = useMemo<BenchView>(
+    () => (dragKind === null ? view : { ...view, heldKind: dragKind }),
+    [view, dragKind],
+  )
 
   useEffect(() => {
     if (canvas === null) return
@@ -149,7 +152,7 @@ export function Viewport(props: ViewportProps): ReactNode {
     }
   }, [canvas, createRenderer])
 
-  useEffect(() => { if (bench !== null) bench.show(shown) })
+  useEffect(() => { if (bench !== null) bench.show(shown) }, [bench, shown])
   useEffect(() => { if (bench !== null) bench.resetCamera() }, [bench, props.resetSignal])
 
   if (failed) return <p className={props.unavailableClassName} role="status">{props.unavailable}</p>

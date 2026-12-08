@@ -88,6 +88,9 @@ export function fontFamilyVariable(kind: FontRole): string {
 /** Normalized CSS font-family lists by role; `''` selects the built-in stack. */
 export type FontFamilies = Readonly<Record<FontRole, string>>
 
+/** Default font families by role (built-in stacks). */
+export const DEFAULT_FONT_FAMILIES: FontFamilies = Object.freeze({ text: '', code: '', terminal: '' })
+
 /** Durable theme section shared by the Host schema and the browser scope. */
 export interface ThemeSettings {
   /** Selected built-in preference. */

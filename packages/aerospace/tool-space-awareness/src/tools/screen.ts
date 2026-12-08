@@ -4,7 +4,7 @@
  * @module @astro-one/tool-space-awareness/tools/screen
  */
 
-import { addMat3, collisionProbability2D, formatUtc, rtnToInertialCovariance } from '@astro-one/astrodynamics'
+import { addMat3, alfanoMaxPc, collisionProbability2D, formatUtc, rtnToInertialCovariance } from '@astro-one/astrodynamics'
 import type { Mat3 } from '@astro-one/astrodynamics'
 import type { Context } from '@astro-one/cordis'
 import { defineTool } from '@astro-one/tools'
@@ -127,11 +127,15 @@ export function screenTool(ctx: Context, bounds: Bounds): ToolDefinition {
       withinBudget((candidates.length + 1) * sampleCount(start, end, options.stepMs), bounds.maxEvaluations, 'increase step_s, shorten the window, or lower filter_pad_km')
       const result = screenCatalog(primary.elements, candidates, options)
       const rows = result.approaches.map(({ object, approach, primary: p, secondary: s }) => {
-        const combined = covPrimary !== undefined && covSecondary !== undefined
-          ? addMat3(rtnToInertialCovariance(p, covPrimary), rtnToInertialCovariance(s, covSecondary))
+        const pc = covPrimary !== undefined && covSecondary !== undefined
+          ? collisionProbability2D(
+            approach.relativePosition,
+            approach.relativeVelocity,
+            addMat3(rtnToInertialCovariance(p, covPrimary), rtnToInertialCovariance(s, covSecondary)),
+            hbr,
+          )
           : undefined
-        const covariance: Mat3 = combined ?? [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
-        const pc = collisionProbability2D(approach.relativePosition, approach.relativeVelocity, covariance, hbr)
+        const pcMax = pc?.pcMax ?? alfanoMaxPc(approach.relativePosition, approach.relativeVelocity, hbr)
         return {
           name: object.name,
           catalog_number: object.catalogNumber,
@@ -139,8 +143,8 @@ export function screenTool(ctx: Context, bounds: Bounds): ToolDefinition {
           miss_distance_km: roundTo(approach.missDistance, 6),
           relative_speed_km_s: roundTo(approach.relativeSpeed, 6),
           miss_rtn_km: approach.rtn.map(x => roundTo(x, 6)),
-          max_collision_probability: Number(pc.pcMax.toPrecision(6)),
-          collision_probability: combined === undefined ? null : Number(pc.pc.toPrecision(6)),
+          max_collision_probability: Number(pcMax.toPrecision(6)),
+          collision_probability: pc === undefined ? null : Number(pc.pc.toPrecision(6)),
         }
       }).sort((a, b) => a.miss_distance_km - b.miss_distance_km)
       return {

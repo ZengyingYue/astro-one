@@ -6,11 +6,11 @@
  * @module @astro-one/tool-gnss/rtk
  */
 
-import { cholInverse, matAdd, matMul, matT, symmetrize, zeros } from '@astro-one/astrodynamics'
-import type { Matrix, Vec3 } from '@astro-one/astrodynamics'
-import { selectEphemeris, WAVELENGTH } from './broadcast.ts'
+import { cholInverse, cholSolve, enuMatrix, itrfToGeodetic, matAdd, matMul, matT, matVec, symmetrize, zeros } from '@astro-one/astrodynamics'
+import type { Mat3, Matrix, Vec3 } from '@astro-one/astrodynamics'
+import { indexEphemerides, selectEphemeris, WAVELENGTH } from './broadcast.ts'
 import { lambda } from './lambda.ts'
-import type { GnssSystem, NavigationData, ObservationData, ObservationEpoch } from './rinex.ts'
+import type { BroadcastEphemeris, GnssSystem, NavigationData, ObservationData, ObservationEpoch } from './rinex.ts'
 import { CODE_PRIORITY, geometry, PHASE_PRIORITY, pick, solveEpoch } from './spp.ts'
 import type { SatelliteGeometry, SppOptions } from './spp.ts'
 
@@ -51,8 +51,16 @@ interface Pair {
 }
 
 function pairs(
-  rover: ObservationEpoch, base: ObservationEpoch, nav: NavigationData, roverPos: Vec3, basePos: Vec3, options: RtkOptions,
+  rover: ObservationEpoch,
+  base: ObservationEpoch,
+  bySat: ReadonlyMap<string, readonly BroadcastEphemeris[]>,
+  roverPos: Vec3,
+  basePos: Vec3,
+  baseEnu: Mat3,
+  options: RtkOptions,
 ): Pair[] {
+  const roverGeo = itrfToGeodetic([roverPos[0] / 1000, roverPos[1] / 1000, roverPos[2] / 1000])
+  const roverEnu = enuMatrix(roverGeo.lat, roverGeo.lon)
   const out: Pair[] = []
   for (const [sat, ro] of rover.satellites) {
     const system = sat[0] as GnssSystem
@@ -62,10 +70,11 @@ function pairs(
     const bc = pick(bo, CODE_PRIORITY[system])
     const rp = pick(ro, PHASE_PRIORITY[system])
     const bp = pick(bo, PHASE_PRIORITY[system])
-    const eph = selectEphemeris(nav.ephemerides.filter(e => e.sat === sat), rover.time)
+    const list = bySat.get(sat)
+    const eph = list === undefined ? undefined : selectEphemeris(list, rover.time)
     if (rc === undefined || bc === undefined || rp === undefined || bp === undefined || eph === undefined) continue
-    const rg = geometry(eph, rover.time, rc.value, roverPos)
-    const bg = geometry(eph, base.time, bc.value, basePos)
+    const rg = geometry(eph, rover.time, rc.value, roverPos, roverEnu)
+    const bg = geometry(eph, base.time, bc.value, basePos, baseEnu)
     if (bg.elevation < options.elevationMask) continue
     // Every present value carries a parsed indicator (blank reads as 0).
     const slip = ((ro.lli[rp.code] as number) & 1) === 1 || ((bo.lli[bp.code] as number) & 1) === 1
@@ -91,6 +100,9 @@ function variance(sigma: number, el: number): number {
 export function solveRtk(
   rover: ObservationData, base: ObservationData, basePosition: Vec3, nav: NavigationData, options: RtkOptions,
 ): RtkEpoch[] {
+  const bySat = indexEphemerides(nav.ephemerides)
+  const baseGeo = itrfToGeodetic([basePosition[0] / 1000, basePosition[1] / 1000, basePosition[2] / 1000])
+  const baseEnu = enuMatrix(baseGeo.lat, baseGeo.lon)
   const baseByTime = new Map(base.epochs.map(e => [Math.round(e.time * 1000), e]))
   const index = new Map<string, number>()
   let x: number[] = []
@@ -99,7 +111,7 @@ export function solveRtk(
   let previous: Vec3 | undefined
   for (const epoch of rover.epochs) {
     const baseEpoch = baseByTime.get(Math.round(epoch.time * 1000))
-    const spp = solveEpoch(epoch, nav, options, previous ?? rover.approxPosition ?? [0, 0, 0])
+    const spp = solveEpoch(epoch, nav, options, previous ?? rover.approxPosition ?? [0, 0, 0], bySat)
     if (baseEpoch === undefined || spp === undefined) continue
     previous = spp.position
     if (x.length === 0 || options.mode === 'kinematic') {
@@ -117,7 +129,7 @@ export function solveRtk(
       for (let i = 0; i < 3; i++) (p[i] as number[])[i] = 900
     }
     const roverPos: Vec3 = [x[0] as number, x[1] as number, x[2] as number]
-    const list = pairs(epoch, baseEpoch, nav, roverPos, basePosition, options)
+    const list = pairs(epoch, baseEpoch, bySat, roverPos, basePosition, baseEnu, options)
     // Drop ambiguity states of satellites no longer tracked, then add or reset slipped ones.
     const tracked = new Set(list.map(q => q.sat))
     for (const [sat] of [...index]) if (!tracked.has(sat)) removeState(sat)
@@ -190,7 +202,8 @@ export function solveRtk(
     const ht = matT(rows)
     const s = matAdd(matMul(matMul(rows, p), ht), r)
     const gain = matMul(matMul(p, ht), cholInverse(s))
-    x = x.map((value, i) => value + (gain[i] as number[]).reduce((sum, g, j) => sum + g * (resid[j] as number), 0))
+    const dx = matVec(gain, resid)
+    x = x.map((value, i) => value + (dx[i] as number))
     p = symmetrize(matAdd(p, matMul(matMul(gain, rows), p), -1))
     // Integer resolution on the double-differenced ambiguities.
     const d = others.map((q) => {
@@ -211,10 +224,9 @@ export function solveRtk(
     if (ratio >= options.ratioThreshold) {
       const fixed = res.candidates[0] as number[]
       const qpa = matMul(p.slice(0, 3), matT(d))
-      const delta = matMul(qpa, cholInverse(qaa))
       const diff = aFloat.map((a, i) => a - (fixed[i] as number))
-      const shift = (c: number): number => (delta[c] as number[]).reduce((sum, v, j) => sum + v * (diff[j] as number), 0)
-      position = [float[0] - shift(0), float[1] - shift(1), float[2] - shift(2)]
+      const shift = matVec(qpa, cholSolve(qaa, diff))
+      position = [float[0] - (shift[0] as number), float[1] - (shift[1] as number), float[2] - (shift[2] as number)]
       status = 'fixed'
     }
     results.push({ time: epoch.time, status, position, ratio: Math.min(ratio, 1e6), satellites: list.length })

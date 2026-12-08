@@ -4,7 +4,7 @@
  * @module @astro-one/tool-astrodynamics/propagate
  */
 
-import { formatUtc, gcrfToItrf, gcrfToTeme, itrfToGeodetic, DEG } from '@astro-one/astrodynamics'
+import { DEG, formatUtc, gcrfToItrf, gcrfToTeme, itrfToGeodetic, propagateSgp4, temeToItrf } from '@astro-one/astrodynamics'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
 import { elementsOutput, eopOf, forceModel, parseSource, round, roundVec, timeGrid } from './inputs.ts'
@@ -76,7 +76,11 @@ export function propagateTool(settings: ToolSettings): ToolDefinition {
       const times = timeGrid(args, settings.maxSamples)
       const frame = args.output_frame ?? 'gcrf'
       const context = { method: args.method, forces: forceModel(args.forces), integrator: settings.integrator }
-      const states = propagateSource(source, times, context)
+      const directSgp4 = args.method === 'sgp4' && frame !== 'gcrf'
+      if (directSgp4 && source.kind !== 'sgp4') throw new Error('method=sgp4 needs a tle or omm source')
+      const states = directSgp4 && source.kind === 'sgp4'
+        ? propagateSgp4(source.elements, times)
+        : propagateSource(source, times, context)
       const epochState = initialState(source)
       return {
         method: args.method,
@@ -87,10 +91,10 @@ export function propagateTool(settings: ToolSettings): ToolDefinition {
           const time = formatUtc(s.t)
           if (frame === 'gcrf') return { time, position_km: roundVec(s.r, 6), velocity_km_s: roundVec(s.v, 9) }
           if (frame === 'teme') {
-            const teme = gcrfToTeme(s, s.t)
+            const teme = directSgp4 ? s : gcrfToTeme(s, s.t)
             return { time, position_km: roundVec(teme.r, 6), velocity_km_s: roundVec(teme.v, 9) }
           }
-          const fixed = gcrfToItrf(s, s.t, eop)
+          const fixed = directSgp4 ? temeToItrf(s, s.t, eop) : gcrfToItrf(s, s.t, eop)
           if (frame === 'itrf') return { time, position_km: roundVec(fixed.r, 6), velocity_km_s: roundVec(fixed.v, 9) }
           const g = itrfToGeodetic(fixed.r)
           return { time, lat_deg: round(g.lat / DEG, 8), lon_deg: round(g.lon / DEG, 8), alt_km: round(g.h, 6) }

@@ -3,7 +3,7 @@
  * @module @astro-one/tool-space-awareness/tools/decay
  */
 
-import { DEG, formatUtc, R_EARTH } from '@astro-one/astrodynamics'
+import { DEG, formatUtc, MS_PER_DAY, R_EARTH } from '@astro-one/astrodynamics'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
 import { ballisticFromBstar, integrateDecay, QUADRATURE_POINTS } from '../decay.ts'
@@ -112,13 +112,12 @@ export function decayTool(bounds: Bounds): ToolDefinition {
         const parsed = elementSetOf(args.object as ElementSetArgs, 'object')
         const mean = catalogObject(parsed.name, parsed.elements).mean
         start = { epoch: parsed.elements.epoch, state: { a: mean.a, e: mean.e }, inclination: mean.i }
-        ballistic = ballisticFromBstar(mean.bstar)
+        ballistic = args.ballistic !== undefined
+          ? (positiveOf(args.ballistic.cd, 'ballistic.cd') * positiveOf(args.ballistic.area_m2, 'ballistic.area_m2')) / positiveOf(args.ballistic.mass_kg, 'ballistic.mass_kg')
+          : ballisticFromBstar(mean.bstar)
       } else {
         if (args.ballistic === undefined) throw new Error('orbit needs ballistic (cd, area_m2, mass_kg)')
         start = orbitState(args.orbit as OrbitArgs)
-        ballistic = 0
-      }
-      if (args.ballistic !== undefined) {
         const b = args.ballistic
         ballistic = (positiveOf(b.cd, 'ballistic.cd') * positiveOf(b.area_m2, 'ballistic.area_m2')) / positiveOf(b.mass_kg, 'ballistic.mass_kg')
       }
@@ -147,7 +146,7 @@ export function decayTool(bounds: Bounds): ToolDefinition {
         epoch: formatUtc(start.epoch),
         ballistic_coefficient_m2_kg: Number(ballistic.toPrecision(6)),
         reentry_epoch: when(nominal),
-        lifetime_days: nominal.reentry === undefined ? null : roundTo((nominal.reentry - start.epoch) / 86_400_000, 2),
+        lifetime_days: nominal.reentry === undefined ? null : roundTo((nominal.reentry - start.epoch) / MS_PER_DAY, 2),
         early_reentry_epoch: when(early),
         late_reentry_epoch: when(late),
         history: Array.from({ length: rows }, (_, k) => {

@@ -4,8 +4,10 @@
  * @module @astro-one/tool-astrodynamics/conjunction
  */
 
-import { addMat3, collisionProbability2D, findCloseApproaches, formatUtc, rtnToInertialCovariance } from '@astro-one/astrodynamics'
-import type { Mat3, StateVector } from '@astro-one/astrodynamics'
+import {
+  addMat3, alfanoMaxPc, collisionProbability2D, findCloseApproaches, formatUtc, rtnToInertialCovariance,
+} from '@astro-one/astrodynamics'
+import type { Mat3 } from '@astro-one/astrodynamics'
 import { defineTool } from '@astro-one/tools'
 import type { ToolDefinition } from '@astro-one/tools'
 import { eopOf, forceModel, instant, parseSource, positive, round, roundVec } from './inputs.ts'
@@ -119,20 +121,23 @@ export function conjunctionTool(settings: ToolSettings): ToolDefinition {
       const covB = covariance(args.secondary, 'secondary')
       return {
         approaches: findCloseApproaches(primary, secondary, start, end, stepMs, screen).map((a) => {
-          const pa: StateVector = primary(a.tca)
-          const pb: StateVector = secondary(a.tca)
-          const combined = covA !== undefined && covB !== undefined
-            ? addMat3(rtnToInertialCovariance(pa, covA), rtnToInertialCovariance(pb, covB))
+          const hasCov = covA !== undefined && covB !== undefined
+          const p = hasCov
+            ? collisionProbability2D(
+              a.relativePosition,
+              a.relativeVelocity,
+              addMat3(rtnToInertialCovariance(primary(a.tca), covA), rtnToInertialCovariance(secondary(a.tca), covB)),
+              hbr,
+            )
             : undefined
-          const identity: Mat3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
-          const p = collisionProbability2D(a.relativePosition, a.relativeVelocity, combined ?? identity, hbr)
+          const pcMax = p?.pcMax ?? alfanoMaxPc(a.relativePosition, a.relativeVelocity, hbr)
           return {
             tca: formatUtc(a.tca),
             miss_distance_km: round(a.missDistance, 6),
             relative_speed_km_s: round(a.relativeSpeed, 6),
             miss_rtn_km: roundVec(a.rtn, 6),
-            collision_probability: combined === undefined ? null : Number(p.pc.toPrecision(6)),
-            max_collision_probability: Number(p.pcMax.toPrecision(6)),
+            collision_probability: p === undefined ? null : Number(p.pc.toPrecision(6)),
+            max_collision_probability: Number(pcMax.toPrecision(6)),
           }
         }),
       }

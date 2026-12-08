@@ -5,7 +5,7 @@
  * @module @astro-one/tool-space-awareness/correlation
  */
 
-import { observationSize, predictObservation, propagateSgp4, residuals, temeToGcrf } from '@astro-one/astrodynamics'
+import { goldenSectionMax, observationSize, predictObservation, propagateSgp4, residuals, temeToGcrf } from '@astro-one/astrodynamics'
 import type { Observation, Sgp4Elements, TimedState } from '@astro-one/astrodynamics'
 
 /** Fit of one element set to a tracklet. */
@@ -114,17 +114,10 @@ export function refineFit(
   elements: Sgp4Elements, observations: readonly Observation[], scanned: CorrelationFit, maxBiasS: number,
 ): CorrelationFit {
   const step = scanStep(maxBiasS)
-  let a = Math.max(-maxBiasS, scanned.biasS - step)
-  let b = Math.min(maxBiasS, scanned.biasS + step)
-  const g = (Math.sqrt(5) - 1) / 2
-  const cost = (x: number): number => fitAt(elements, observations, x).chi2
-  for (let i = 0; i < GOLDEN_ITERATIONS; i++) {
-    const c = b - g * (b - a)
-    const d = a + g * (b - a)
-    if (cost(c) < cost(d)) b = d
-    else a = c
-  }
-  const refined = fitAt(elements, observations, (a + b) / 2)
+  const a = Math.max(-maxBiasS, scanned.biasS - step)
+  const b = Math.min(maxBiasS, scanned.biasS + step)
+  const bias = goldenSectionMax(x => -fitAt(elements, observations, x).chi2, a, b, GOLDEN_ITERATIONS)
+  const refined = fitAt(elements, observations, bias)
   return refined.chi2 < scanned.chi2 ? refined : scanned
 }
 
@@ -133,10 +126,10 @@ function scanStep(maxBiasS: number): number {
 }
 
 /** Golden-section iterations; 40 shrink the bracket by 0.618⁴⁰ ≈ 4·10⁻⁹. */
-export const GOLDEN_ITERATIONS = 40
+const GOLDEN_ITERATIONS = 40
 
 /** Scan offsets of the timing-bias search; odd, so zero bias is one of them. */
 export const BIAS_SCAN_POINTS = 21
 
 /** Fits one refinement evaluates. */
-export const REFINEMENT_FITS = 2 * GOLDEN_ITERATIONS + 1
+export const REFINEMENT_FITS = GOLDEN_ITERATIONS + 2

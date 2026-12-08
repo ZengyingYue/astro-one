@@ -16,6 +16,7 @@ import {
 } from 'three'
 import type { Mount, Slot } from './assembly.ts'
 import type { Bus, MountKind } from './catalog.ts'
+import { TAU, UP } from './geometry.ts'
 import {
   buildBus, buildPart, createFinishes, disposeFinishes, disposeModel, pulseFinishes, setBusXray,
   type Finishes,
@@ -71,16 +72,18 @@ const XRAY_OPACITY = 0.22
 /** Starting camera angles: azimuth, then polar. */
 const HOME_ANGLES = [0.75, 1.15] as const
 
-const UP = new Vector3(0, 1, 0)
-
 interface SlotMarker {
   readonly slot: Slot
   readonly mesh: Mesh<RingGeometry | BoxGeometry, MeshBasicMaterial>
+  readonly position: Vector3
+  readonly normal: Vector3
 }
 
 interface MountedModel {
   readonly mount: Mount
   readonly model: Group
+  readonly position: Vector3
+  readonly normal: Vector3
   /** Seconds since the part started travelling; negative while it waits its turn. */
   age: number
 }
@@ -180,7 +183,7 @@ function createBackdrop(accent: Color): BackdropResources {
     const u = seeded(i * 5)
     const v = seeded(i * 5 + 1)
     const r = 54 + seeded(i * 5 + 2) * 36
-    const theta = u * Math.PI * 2
+    const theta = u * TAU
     const phi = Math.acos(2 * v - 1)
     positions[i * 3] = r * Math.sin(phi) * Math.cos(theta)
     positions[i * 3 + 1] = r * Math.cos(phi)
@@ -216,7 +219,7 @@ function createBackdrop(accent: Color): BackdropResources {
     const segs = 96
     const pts: number[] = []
     for (let i = 0; i < segs; i++) {
-      const a = (Math.PI * 2 * i) / segs
+      const a = (TAU * i) / segs
       pts.push(Math.cos(a) * radius, 0, Math.sin(a) * radius)
     }
     const ringGeo = new BufferGeometry()
@@ -227,7 +230,7 @@ function createBackdrop(accent: Color): BackdropResources {
 
   const ticks: number[] = []
   for (let i = 0; i < 24; i++) {
-    const a = (Math.PI * 2 * i) / 24
+    const a = (TAU * i) / 24
     const major = i % 6 === 0
     const inner = major ? 0.78 : i % 2 === 0 ? 1.14 : 1.16
     const outer = major ? 1.28 : 1.22
@@ -272,6 +275,8 @@ export class Bench {
   private zoomFactor = 1
   private radius = 1
   private shownRadius = 1
+  private lastShadowRadius = -1
+  private lastXray = -1
   private explode = 0
   private time = 0
 
@@ -348,7 +353,13 @@ export class Bench {
       this.root.add(model)
       // A whole build assembles part by part; a single mounted part starts at once.
       const age = this.reducedMotion ? MOUNT_SECONDS : -(first ? queued++ * STAGGER_SECONDS : 0)
-      this.models.set(mount.slot.id, { mount, model, age })
+      this.models.set(mount.slot.id, {
+        mount,
+        model,
+        position: new Vector3(...mount.slot.position),
+        normal,
+        age,
+      })
     }
     this.view = view
     this.radius = Math.max(
@@ -457,6 +468,7 @@ export class Bench {
     if (this.busModel !== undefined) {
       this.root.remove(this.busModel)
       disposeModel(this.busModel)
+      this.busModel = undefined
     }
     for (const marker of this.markers) {
       this.root.remove(marker.mesh)
@@ -486,17 +498,18 @@ export class Bench {
         ? new Mesh(new BoxGeometry(edge * 0.5, bus.dims[1] / bus.bays * 0.7, edge * 0.5), material)
         : new Mesh(new RingGeometry(size * 0.62, size, 40), material)
       mesh.userData['slotId'] = slot.id
+      const position = new Vector3(...slot.position)
       const normal = new Vector3(...slot.normal)
       if (slot.kind !== 'bay') {
         // The ring is open in the middle; an undrawn disc makes the whole marker a pointer target.
         mesh.add(new Mesh(new CircleGeometry(size, 24), this.hitArea))
         mesh.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), normal))
-        mesh.position.copy(new Vector3(...slot.position).addScaledVector(normal, edge * 0.012))
+        mesh.position.copy(position).addScaledVector(normal, edge * 0.012)
       } else {
-        mesh.position.set(...slot.position)
+        mesh.position.copy(position)
       }
       this.root.add(mesh)
-      this.markers.push({ slot, mesh })
+      this.markers.push({ slot, mesh, position, normal })
     }
   }
 
@@ -509,31 +522,37 @@ export class Bench {
     this.camera.lookAt(0, 0, 0)
 
     // Keep shadow frustum tight around the current build scale for crisp self-shadowing.
-    const span = Math.max(1.2, this.shownRadius * 1.45)
-    const shadowCam = this.sun.shadow.camera
-    shadowCam.left = -span
-    shadowCam.right = span
-    shadowCam.top = span
-    shadowCam.bottom = -span
-    shadowCam.near = 0.5
-    shadowCam.far = span * 6 + 16
-    shadowCam.updateProjectionMatrix()
-    const lightScale = Math.max(1, this.shownRadius * 0.9)
-    this.sun.position.set(5 * lightScale, 7 * lightScale, 4 * lightScale)
+    if (this.shownRadius !== this.lastShadowRadius) {
+      this.lastShadowRadius = this.shownRadius
+      const span = Math.max(1.2, this.shownRadius * 1.45)
+      const shadowCam = this.sun.shadow.camera
+      shadowCam.left = -span
+      shadowCam.right = span
+      shadowCam.top = span
+      shadowCam.bottom = -span
+      shadowCam.near = 0.5
+      shadowCam.far = span * 6 + 16
+      shadowCam.updateProjectionMatrix()
+      const lightScale = Math.max(1, this.shownRadius * 0.9)
+      this.sun.position.set(5 * lightScale, 7 * lightScale, 4 * lightScale)
+    }
 
     // Position the hairline AIT reference reticle cleanly below the bus nadir envelope.
-    const reticleY = -(view.bus.dims[1] * 0.5 + Math.max(...view.bus.dims) * 0.95)
+    const edge = Math.max(...view.bus.dims)
+    const reticleY = -(view.bus.dims[1] * 0.5 + edge * 0.95)
     this.backdrop.reticle.position.set(0, reticleY, 0)
     this.backdrop.reticle.scale.setScalar(Math.max(0.8, this.shownRadius * 0.85))
 
-    const edge = Math.max(...view.bus.dims)
     const bayInHand = view.heldKind === 'bay'
       || this.markers.some(marker => marker.slot.id === view.focus && marker.slot.kind === 'bay')
     const xray = Math.max(this.explode, bayInHand ? 1 : 0)
-    setBusXray(this.finishes, xray, XRAY_OPACITY)
+    if (xray !== this.lastXray) {
+      this.lastXray = xray
+      setBusXray(this.finishes, xray, XRAY_OPACITY)
+    }
 
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 5)
-    for (const { slot, mesh } of this.markers) {
+    for (const { slot, mesh, position, normal } of this.markers) {
       const focused = slot.id === view.focus
       const fits = view.heldKind === slot.kind
       const occupied = this.models.has(slot.id)
@@ -544,15 +563,14 @@ export class Bench {
       mesh.scale.setScalar(focused || fits ? 1.15 + 0.1 * pulse : 1)
       if (slot.kind !== 'bay') {
         const lift = edge * (0.012 + EXPLODE_TRAVEL * 0.5 * this.explode)
-        mesh.position.copy(new Vector3(...slot.position).addScaledVector(new Vector3(...slot.normal), lift))
+        mesh.position.copy(position).addScaledVector(normal, lift)
       }
     }
 
-    for (const { mount, model, age } of this.models.values()) {
+    for (const { mount, model, position, normal, age } of this.models.values()) {
       const arrived = easeOut(clamp(age / MOUNT_SECONDS, [0, 1]))
-      const normal = new Vector3(...mount.slot.normal)
       const travel = edge * (EXPLODE_TRAVEL * this.explode + MOUNT_TRAVEL * (1 - arrived))
-      model.position.copy(new Vector3(...mount.slot.position).addScaledVector(normal, travel))
+      model.position.copy(position).addScaledVector(normal, travel)
       model.scale.setScalar(mount.slot.kind === 'bay' ? 0.2 + 0.8 * arrived : 1)
       model.visible = age >= 0
     }

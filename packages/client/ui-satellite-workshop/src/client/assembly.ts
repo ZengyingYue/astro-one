@@ -101,12 +101,16 @@ function faceCount(bus: Bus, face: 'nadir' | 'zenith' | 'ram'): number {
   return index === 1 && face === 'zenith' ? 2 : 1
 }
 
+const SLOTS_CACHE = new WeakMap<Bus, readonly Slot[]>()
+
 /**
  * Lay out the mount slots of a bus.
  * @param bus - the bus.
  * @returns its slots: wings, nadir, zenith, and ram faces, the aft plate, then the bays.
  */
 export function slotsOf(bus: Bus): readonly Slot[] {
+  const cached = SLOTS_CACHE.get(bus)
+  if (cached !== undefined) return cached
   const [dx, dy, dz] = bus.dims
   const slots: Slot[] = [
     { id: 'wing-l', kind: 'wing', face: 'wingL', ordinal: 1, position: [0, 0, dz / 2], normal: [0, 0, 1] },
@@ -129,6 +133,7 @@ export function slotsOf(bus: Bus): readonly Slot[] {
     const y = dy * ((index + 0.5) / bus.bays - 0.5)
     slots.push({ id: `bay-${index + 1}`, kind: 'bay', face: 'bay', ordinal: index + 1, position: [0, y, 0], normal: [0, 0, 0] })
   }
+  SLOTS_CACHE.set(bus, slots)
   return slots
 }
 

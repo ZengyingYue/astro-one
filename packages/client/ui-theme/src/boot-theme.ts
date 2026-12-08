@@ -8,8 +8,8 @@
 
 import type { IndexInjection } from '@astro-one/host-webserver'
 import {
-  DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_ROLES, FONT_SIZE_SPECS, fontFamilyVariable, normalizeFontFamily,
-  type FontFamilies, type FontSizes, type ThemePreference,
+  DEFAULT_FONT_FAMILIES, DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_ROLES, FONT_SIZE_SPECS, fontFamilyVariable,
+  normalizeFontFamily, type FontFamilies, type FontSizes, type ThemePreference,
 } from './theme-settings.ts'
 
 const LIGHT_BACKGROUND = '#e8eef6'
@@ -55,7 +55,7 @@ function bootThemeBodyScript(preference: ThemePreference, fontSizes: FontSizes, 
 export function bootThemeInjections(
   preference: ThemePreference = DEFAULT_PREFERENCE,
   fontSizes: FontSizes = DEFAULT_FONT_SIZES,
-  fontFamilies: FontFamilies = { text: '', code: '', terminal: '' },
+  fontFamilies: FontFamilies = DEFAULT_FONT_FAMILIES,
 ): IndexInjection[] {
   return [
     { kind: 'style', text: bootThemeStyle(preference) },

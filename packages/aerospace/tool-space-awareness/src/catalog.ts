@@ -5,7 +5,7 @@
  */
 
 import {
-  DEG, gcrfToGeodetic, OMEGA_EARTH, ommFromRecord, parseOmm, parseTle, propagateSgp4, R_EARTH, sgp4MeanElements, temeToGcrf,
+  DEG, itrfToGeodetic, OMEGA_EARTH, ommFromRecord, parseOmm, parseTle, propagateSgp4, R_EARTH, sgp4MeanElements, temeToItrf,
 } from '@astro-one/astrodynamics'
 import type { Sgp4Elements, Sgp4MeanElements, TimedState } from '@astro-one/astrodynamics'
 import type { Context } from '@astro-one/cordis'
@@ -123,6 +123,24 @@ export function parseCatalog(text: string, maxObjects: number): ParsedCatalog {
 }
 
 /**
+ * Read a bounded UTF-8 regular file from the session workspace.
+ * @param ctx - context carrying `ctx.fs`.
+ * @param exec - tool execution (session workspace and cancellation).
+ * @param path - model-supplied path.
+ * @param maxBytes - largest allowed file size, bytes.
+ * @returns decoded text and display path for error reporting.
+ */
+export async function readWorkspaceText(
+  ctx: Context, exec: ToolRunContext, path: string, maxBytes: number,
+): Promise<{ text: string; displayPath: string }> {
+  const cwd = exec.agent?.session.header.cwd
+  const target = await ctx.fs.resolve(path, { ...cwd !== undefined ? { cwd } : {}, signal: exec.signal })
+  if ((await ctx.fs.stat(target, exec.signal))?.type !== 'file') throw new Error(`cannot read "${target.displayPath}": not a regular file`)
+  const text = new TextDecoder().decode(await ctx.fs.readBytes(target, exec.signal, maxBytes))
+  return { text, displayPath: target.displayPath }
+}
+
+/**
  * Read and parse a workspace catalog file.
  * @param ctx - context carrying `ctx.fs`.
  * @param exec - tool execution (session workspace and cancellation).
@@ -131,14 +149,11 @@ export function parseCatalog(text: string, maxObjects: number): ParsedCatalog {
  * @returns the parsed catalog.
  */
 export async function readCatalog(ctx: Context, exec: ToolRunContext, path: string, bounds: CatalogBounds): Promise<ParsedCatalog> {
-  const cwd = exec.agent?.session.header.cwd
-  const target = await ctx.fs.resolve(path, { ...cwd !== undefined ? { cwd } : {}, signal: exec.signal })
-  if ((await ctx.fs.stat(target, exec.signal))?.type !== 'file') throw new Error(`cannot read "${target.displayPath}": not a regular file`)
-  const text = new TextDecoder().decode(await ctx.fs.readBytes(target, exec.signal, bounds.maxFileBytes))
+  const { text, displayPath } = await readWorkspaceText(ctx, exec, path, bounds.maxFileBytes)
   try {
     return parseCatalog(text, bounds.maxCatalogObjects)
   } catch (error) {
-    throw new Error(`${target.displayPath}: ${(error as Error).message}`)
+    throw new Error(`${displayPath}: ${(error as Error).message}`)
   }
 }
 
@@ -190,7 +205,7 @@ export function geoView(object: CatalogObject): GeoView {
   const epoch = object.elements.epoch
   const state = propagateSgp4(object.elements, [epoch])[0] as TimedState
   return {
-    longitudeDeg: gcrfToGeodetic(temeToGcrf(state, epoch).r, epoch).lon / DEG,
+    longitudeDeg: itrfToGeodetic(temeToItrf(state, epoch).r).lon / DEG,
     driftDegPerDay: ((object.mean.meanAnomalyRate + object.mean.argpRate + object.mean.raanRate - OMEGA_EARTH) * 86400) / DEG,
   }
 }

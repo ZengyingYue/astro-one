@@ -6,11 +6,13 @@
  * @module @astro-one/tool-space-awareness/decay
  */
 
-import { atmosphericDensity, MU_EARTH, OMEGA_EARTH, R_EARTH } from '@astro-one/astrodynamics'
+import { atmosphericDensity, MU_EARTH, OMEGA_EARTH, R_EARTH, TWO_PI } from '@astro-one/astrodynamics'
 import type { UtcMs } from '@astro-one/astrodynamics'
 
 /** Points of the eccentric-anomaly quadrature; the trapezoid rule is spectrally accurate for periodic integrands. */
 export const QUADRATURE_POINTS = 64
+
+const COS_QUAD = Float64Array.from({ length: QUADRATURE_POINTS }, (_, k) => Math.cos((TWO_PI * k) / QUADRATURE_POINTS))
 
 /**
  * Ballistic coefficient Cd·A/m from the SGP4 drag term (Vallado, Fundamentals of Astrodynamics,
@@ -48,19 +50,23 @@ export interface DecayParameters {
  */
 export function decayRates(state: DecayState, p: DecayParameters): { da: number; de: number } {
   const { a, e } = state
+  const cosInc = Math.cos(p.inclination)
+  const dragScale = -0.5 * p.ballistic * p.densityScale * 1000
+  const invA = 1 / a
+  const twoA2OverMu = (2 * a * a) / MU_EARTH
   let da = 0
   let de = 0
   for (let k = 0; k < QUADRATURE_POINTS; k++) {
-    const E = (2 * Math.PI * k) / QUADRATURE_POINTS
-    const cosE = Math.cos(E)
-    const r = a * (1 - e * cosE)
-    const v = Math.sqrt(MU_EARTH * (2 / r - 1 / a))
-    const cosNu = (cosE - e) / (1 - e * cosE)
-    const corotation = (1 - ((r * OMEGA_EARTH) / v) * Math.cos(p.inclination)) ** 2
+    const cosE = COS_QUAD[k] as number
+    const oneMinusECosE = 1 - e * cosE
+    const r = a * oneMinusECosE
+    const v = Math.sqrt(MU_EARTH * (2 / r - invA))
+    const cosNu = (cosE - e) / oneMinusECosE
+    const corotation = (1 - ((r * OMEGA_EARTH) / v) * cosInc) ** 2
     // ½ Cd·A/m · ρ · v², with ρ in kg/m³ and v in km/s, is 1000 km/s² per unit; dM = (1 − e cos E) dE.
-    const drag = -0.5 * p.ballistic * p.densityScale * atmosphericDensity(r - R_EARTH) * v * v * corotation * 1000
-    const weight = (1 - e * cosE) / QUADRATURE_POINTS
-    da += weight * ((2 * a * a * v) / MU_EARTH) * drag
+    const drag = dragScale * atmosphericDensity(r - R_EARTH) * v * v * corotation
+    const weight = oneMinusECosE / QUADRATURE_POINTS
+    da += weight * (twoA2OverMu * v) * drag
     de += weight * ((2 * (e + cosNu)) / v) * drag
   }
   return { da, de }
